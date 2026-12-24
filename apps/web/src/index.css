@@ -1,0 +1,182 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/* Only the Latin subset is shipped (29 KB), and the page preloads it. */
+@font-face {
+  font-family: "Geist Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+/* Metrics matched to Geist, so text doesn't move when the font arrives. */
+@font-face {
+  font-family: "Geist Fallback";
+  src: local("Arial");
+  ascent-override: 95.94%;
+  descent-override: 28.16%;
+  line-gap-override: 0%;
+  size-adjust: 104.76%;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: "Geist Variable", "Geist Fallback", system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-good: var(--good);
+  --color-bad: var(--bad);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+}
+
+/*
+ * Every text colour has a contrast of at least 4.5:1, and every control border, focus ring and chart colour
+ * at least 3:1, against the surfaces that it is used on (WCAG 1.4.3 and 1.4.11).
+ */
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+  --background: oklch(0.985 0.002 250);
+  --foreground: oklch(0.21 0.02 262);
+  --card: oklch(1 0 0);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.46 0.19 264);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.95 0.008 262);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.955 0.006 262);
+  --muted-foreground: oklch(0.47 0.02 262);
+  --accent: oklch(0.95 0.012 262);
+  --accent-foreground: var(--foreground);
+  --destructive: oklch(0.5 0.2 27);
+  --good: oklch(0.46 0.12 155);
+  --bad: oklch(0.5 0.2 27);
+  --border: oklch(0.91 0.008 262);
+  --input: oklch(0.63 0.02 262);
+  --ring: oklch(0.5 0.21 264);
+  --chart-1: oklch(0.5 0.2 264);
+  --chart-2: oklch(0.6 0.16 48);
+  --chart-3: oklch(0.54 0.1 190);
+  --chart-4: oklch(0.53 0.21 335);
+  --chart-5: oklch(0.52 0.11 115);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.17 0.012 262);
+  --foreground: oklch(0.96 0.004 262);
+  --card: oklch(0.215 0.014 262);
+  --popover: oklch(0.235 0.016 262);
+  --primary: oklch(0.74 0.13 264);
+  --primary-foreground: oklch(0.18 0.03 262);
+  --secondary: oklch(0.29 0.018 262);
+  --muted: oklch(0.275 0.016 262);
+  --muted-foreground: oklch(0.75 0.015 262);
+  --accent: oklch(0.3 0.022 262);
+  --destructive: oklch(0.74 0.16 22);
+  --good: oklch(0.79 0.14 155);
+  --bad: oklch(0.76 0.14 22);
+  --border: oklch(0.33 0.016 262);
+  --input: oklch(0.58 0.02 262);
+  --ring: oklch(0.76 0.13 264);
+  --chart-1: oklch(0.72 0.14 264);
+  --chart-2: oklch(0.77 0.14 60);
+  --chart-3: oklch(0.76 0.11 190);
+  --chart-4: oklch(0.74 0.16 335);
+  --chart-5: oklch(0.79 0.13 115);
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    @apply font-sans;
+    /* Keeps a focused element clear of the sticky header (WCAG 2.4.11). */
+    scroll-padding-top: 5rem;
+  }
+
+  body {
+    @apply bg-background text-foreground antialiased;
+  }
+
+  /* A solid ring on everything that takes focus, including elements without a component. */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+@layer utilities {
+  /* Work outside the screen is skipped until it is scrolled near, without changing the scroll bar. */
+  .defer-paint {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 22rem;
+  }
+}
+
+/* The static shell that shows before any script has run. */
+.boot {
+  @apply mx-auto flex h-14 max-w-screen-2xl items-center px-4 text-lg font-semibold sm:px-6;
+}
+
+/* Radix adds this rule from a script. Having it here too keeps the page still while a dialog is open. */
+body[data-scroll-locked] {
+  overflow: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* In a high-contrast theme the system replaces background colours, so bars and cells need a border to be seen. */
+@media (forced-colors: active) {
+  [data-bar],
+  [data-cell] {
+    border: 1px solid CanvasText;
+  }
+}
