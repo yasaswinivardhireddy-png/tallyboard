@@ -1,0 +1,12 @@
+# Asking a question from the second tab.
+appId: dev.tallyboard.app
+---
+- tapOn: "Ask.*"
+- extendedWaitUntil:
+    visible: "Top 5 stores by revenue last quarter"
+    timeout: 15000
+- tapOn: "Top 5 stores by revenue last quarter"
+- extendedWaitUntil:
+    visible: "Net sales by store, top 5.*"
+    timeout: 30000
+- takeScreenshot: 4-ask

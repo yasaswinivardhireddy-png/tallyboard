@@ -1,0 +1,22 @@
+appId: dev.tallyboard.app
+---
+- runFlow: common.yaml
+# The system back button leaves the dashboard.
+- back
+- runFlow: ask.yaml
+# Without a connection, and after a restart, the app still shows what was seen before.
+- tapOn: "Dashboards.*"
+- setAirplaneMode: enabled
+- stopApp
+- launchApp:
+    clearState: false
+- extendedWaitUntil:
+    visible: "No connection.*"
+    timeout: 30000
+- assertVisible: "Trading overview.*"
+- tapOn: "Trading overview.*"
+- extendedWaitUntil:
+    visible: 'Net sales\. Net sales: \$.*'
+    timeout: 15000
+- takeScreenshot: 5-offline
+- setAirplaneMode: disabled

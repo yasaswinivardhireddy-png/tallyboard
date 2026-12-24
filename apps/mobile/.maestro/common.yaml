@@ -1,0 +1,23 @@
+# The main path through the app, the same on both platforms.
+appId: dev.tallyboard.app
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible: "Trading overview.*"
+    timeout: 90000
+- takeScreenshot: 1-dashboards
+- tapOn: "Trading overview.*"
+- extendedWaitUntil:
+    visible: 'Net sales\. Net sales: \$.*'
+    timeout: 30000
+- takeScreenshot: 2-dashboard
+- tapOn: "Dates: Last 90 days"
+- tapOn: "Last month"
+- extendedWaitUntil:
+    visible: "Dates: Last month"
+    timeout: 15000
+- scrollUntilVisible:
+    element: "Net sales by day"
+    direction: DOWN
+- takeScreenshot: 3-last-month

@@ -1,0 +1,8 @@
+appId: dev.tallyboard.app
+---
+- runFlow: common.yaml
+# A swipe from the left edge goes back on iOS.
+- swipe:
+    start: 1%, 50%
+    end: 90%, 50%
+- runFlow: ask.yaml
