@@ -1,0 +1,128 @@
+import type { Answer } from './ask/interpret.ts';
+import type { QueryResult } from './engine/query.ts';
+import type { RowsPage, RowsRequest } from './engine/rows.ts';
+import type { DataInfo, Session, Vital, VitalSummary } from './service/types.ts';
+import type { Dashboard, DashboardInput, DashboardSummary, QuerySpec } from './spec.ts';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export type TransportInit = { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal; keepalive?: boolean };
+/** Sends one request. The apps use `fetch`; the live demo posts to a Web Worker instead. */
+export type Transport = (path: string, init: TransportInit) => Promise<Response>;
+
+type CallOptions = { body?: unknown; ifMatch?: number; signal?: AbortSignal | undefined; keepalive?: boolean };
+
+const inputOf = ({ name, description, range, compare, widgets }: DashboardInput): DashboardInput => ({
+  name,
+  description,
+  range,
+  ...(compare && { compare }),
+  widgets,
+});
+
+const asParam = (value: unknown) => encodeURIComponent(JSON.stringify(value));
+
+export function createApi(send: Transport) {
+  // The token lives in memory only. Web storage can be read by any script on the page.
+  let csrfToken = '';
+  const latest = new Map<string, Dashboard>();
+
+  let renewal: Promise<Session> | undefined;
+  /** Several requests can find out at the same moment that the session has ended. They share one new session. */
+  const renewSession = () => {
+    renewal ??= call<Session>('GET', '/api/session')
+      .then(adoptSession)
+      .finally(() => {
+        renewal = undefined;
+      });
+    return renewal;
+  };
+
+  async function call<T>(method: string, path: string, options: CallOptions = {}, isSecondTry = false): Promise<T> {
+    const headers: Record<string, string> = { accept: 'application/json' };
+    if (options.body !== undefined) headers['content-type'] = 'application/json';
+    if (method !== 'GET') headers['x-csrf-token'] = csrfToken;
+    if (options.ifMatch !== undefined) headers['if-match'] = `"${options.ifMatch}"`;
+    let response: Response;
+    try {
+      response = await send(path, {
+        method,
+        headers,
+        ...(options.body !== undefined && { body: JSON.stringify(options.body) }),
+        ...(options.signal && { signal: options.signal }),
+        ...(options.keepalive && { keepalive: true }),
+      });
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') throw error;
+      throw new ApiError(0, 'offline', 'The server could not be reached. Check your connection and try again.');
+    }
+    if (response.status === 204) return undefined as T;
+    const body = (await response.json().catch(() => null)) as (T & { error?: { code: string; message: string } }) | null;
+    const isSessionOver = response.status === 401 || body?.error?.code === 'csrf';
+    if (isSessionOver && !isSecondTry && path !== '/api/session') {
+      await renewSession();
+      return call(method, path, options, true);
+    }
+    if (!response.ok || body === null) {
+      throw new ApiError(
+        response.status,
+        body?.error?.code ?? 'unknown',
+        body?.error?.message ?? 'Something went wrong. Please try again.',
+      );
+    }
+    return body;
+  }
+
+  const remember = (dashboard: Dashboard) => {
+    latest.set(dashboard.id, dashboard);
+    return dashboard;
+  };
+  const adoptSession = (session: Session) => {
+    csrfToken = session.csrfToken;
+    latest.clear();
+    return session;
+  };
+  const load = (id: string, signal?: AbortSignal) => call<Dashboard>('GET', `/api/dashboards/${id}`, { signal }).then(remember);
+  const save = (dashboard: Dashboard) =>
+    call<Dashboard>('PUT', `/api/dashboards/${dashboard.id}`, { body: inputOf(dashboard), ifMatch: dashboard.version }).then(remember);
+
+  return {
+    /** Takes over a session that the page already contains. */
+    adoptSession,
+    session: renewSession,
+    switchUser: (userId: string) => call<Session>('POST', '/api/session', { body: { userId } }).then(adoptSession),
+    info: (signal?: AbortSignal) => call<DataInfo>('GET', '/api/info', { signal }),
+    query: (spec: QuerySpec, signal?: AbortSignal) => call<QueryResult>('GET', `/api/query?q=${asParam(spec)}`, { signal }),
+    rows: (request: RowsRequest, signal?: AbortSignal) => call<RowsPage>('GET', `/api/rows?q=${asParam(request)}`, { signal }),
+    dashboards: (signal?: AbortSignal) => call<DashboardSummary[]>('GET', '/api/dashboards', { signal }),
+    dashboard: load,
+    createDashboard: (input: DashboardInput) => call<Dashboard>('POST', '/api/dashboards', { body: inputOf(input) }).then(remember),
+    /**
+     * Applies a change to the newest version and saves it. A change is a function, so after a conflict it is applied
+     * again to what was saved in the meantime, and both edits survive.
+     */
+    changeDashboard: async (id: string, change: (dashboard: Dashboard) => Dashboard) => {
+      try {
+        return await save(change(latest.get(id) ?? (await load(id))));
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.code !== 'conflict') throw error;
+        return save(change(await load(id)));
+      }
+    },
+    deleteDashboard: (id: string) => call<void>('DELETE', `/api/dashboards/${id}`).then(() => void latest.delete(id)),
+    ask: (question: string) => call<Answer>('POST', '/api/ask', { body: { question } }),
+    vitals: (signal?: AbortSignal) => call<VitalSummary[]>('GET', '/api/vitals', { signal }),
+    /** `keepalive` lets the request finish after the page has closed. */
+    reportVitals: (vitals: Vital[]) => call<void>('POST', '/api/vitals', { body: vitals, keepalive: true }),
+  };
+}
+export type Api = ReturnType<typeof createApi>;

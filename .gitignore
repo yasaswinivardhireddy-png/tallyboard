@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-*/
+coverage/
+playwright-report/
+test-results/
+reports/
+.expo/
+apps/mobile/android/
+apps/mobile/ios/
+*.db
+*.log
+.env
+.DS_Store

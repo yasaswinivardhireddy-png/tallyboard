@@ -1,0 +1,21 @@
+{
+  "name": "@tallyboard/core",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./engine": "./src/engine/index.ts",
+    "./ask": "./src/ask/index.ts",
+    "./service": "./src/service/index.ts",
+    "./react": "./src/react/index.tsx"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "5.108.8",
+    "react": "19.3.0"
+  }
+}
