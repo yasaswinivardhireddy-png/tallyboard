@@ -1,0 +1,12 @@
+{
+  "name": "@tallyboard/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning src/main.ts"
+  },
+  "dependencies": {
+    "@tallyboard/core": "1.0.0"
+  }
+}
