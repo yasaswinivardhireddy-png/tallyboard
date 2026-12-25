@@ -1,0 +1,51 @@
+name: Questions
+
+# Measures how well open language models read questions. It takes long, so it only runs when that part changes.
+on:
+  push:
+    branches: [main]
+    paths:
+      [
+        "packages/core/src/ask/**",
+        "packages/core/src/model.ts",
+        "packages/core/test/ask-*.ts",
+        "scripts/eval-ask.ts",
+        ".github/workflows/questions.yml",
+      ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: questions-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    name: Development set and held-out set (${{ matrix.model }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen2.5:3b", "qwen2.5:7b"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - name: Start an open language model on this machine
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          for i in $(seq 30); do curl -fs http://127.0.0.1:11434/api/version && break; sleep 1; done
+          ollama pull "${{ matrix.model }}"
+      - name: Read all questions
+        env:
+          ASK_BASE_URL: http://127.0.0.1:11434/v1
+          ASK_MODEL: ${{ matrix.model }}
+        run: |
+          node scripts/eval-ask.ts && cat reports/ask.md >> "$GITHUB_STEP_SUMMARY"
+          node scripts/eval-ask.ts --development && cat reports/ask.md >> "$GITHUB_STEP_SUMMARY"
