@@ -1,7 +1,8 @@
 appId: dev.tallyboard.app
 ---
 - runFlow: common.yaml
-# A swipe from the left edge goes back on iOS.
+# The back button names the screen that it leads to. A swipe from the left edge goes there too.
+- assertVisible: "Dashboards"
 - swipe:
     start: 1%, 50%
     end: 90%, 50%

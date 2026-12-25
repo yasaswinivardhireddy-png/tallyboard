@@ -48,7 +48,8 @@ export default function RootLayout() {
               contentStyle: { backgroundColor: colors.background },
             }}
           >
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            {/* iOS shows this title on the back button of the next screen. */}
+            <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Dashboards' }} />
             <Stack.Screen name="dashboards/[id]" options={{ title: '' }} />
           </Stack>
           <OfflineBanner />
