@@ -4,7 +4,7 @@ import { ground, interpret, jaroWinkler, readWithRules } from '../src/ask/index.
 import { askLanguageModel, type Draft, draftJsonSchema, EXAMPLES } from '../src/ask/language-model.ts';
 import { canonicalSpec } from '../src/canonical.ts';
 import { chartsFor, toGrid, toSeries } from '../src/charts.ts';
-import { describeFilter, describeResult, describeSpec } from '../src/describe.ts';
+import { describeFilter, describeRange, describeResult, describeSpec } from '../src/describe.ts';
 import { createDataset, type Dataset, runQuery } from '../src/engine/index.ts';
 import { changeOf, formatPeriod, formatValue } from '../src/format.ts';
 import { createService, memoryStore, USERS } from '../src/service/index.ts';
@@ -540,6 +540,11 @@ describe('words and numbers', () => {
     expect(changeOf(100, 100, up)).toMatchObject({ text: 'No change', tone: 'neutral' });
     expect(changeOf(5, 0, up)).toBeNull();
     expect(changeOf(0.23, 0.2, { ...up, format: 'percent' })?.text).toBe('Up 3.0 points');
+  });
+
+  it('writes one day as one date', () => {
+    expect(describeRange({ from: '2026-11-27', to: '2026-11-27' })).toBe('27 Nov 2026');
+    expect(describeRange({ from: '2026-11-27', to: '2026-11-30' })).toBe('27 Nov 2026 to 30 Nov 2026');
   });
 
   it('names periods', () => {

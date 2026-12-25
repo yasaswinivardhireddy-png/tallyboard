@@ -13,7 +13,8 @@ export function joinWords(words: readonly string[], conjunction = 'and'): string
 }
 
 export function describeRange(range: QuerySpec['range']): string {
-  return typeof range === 'string' ? RANGE_LABELS[range] : `${formatDate(range.from)} to ${formatDate(range.to)}`;
+  if (typeof range === 'string') return RANGE_LABELS[range];
+  return range.from === range.to ? formatDate(range.from) : `${formatDate(range.from)} to ${formatDate(range.to)}`;
 }
 
 export function describeFilter(filter: Filter): string {
