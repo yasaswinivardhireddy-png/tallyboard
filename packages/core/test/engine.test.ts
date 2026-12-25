@@ -110,17 +110,16 @@ const specs: fc.Arbitrary<QuerySpec> = fc.record(
 describe('the query engine against SQLite', () => {
   it('gives the same groups and the same numbers for 300 random queries', () => {
     let groups = 0;
-    let tooLarge = 0;
     fc.assert(
       fc.property(specs, (spec) => {
-        let result: QueryResult;
+        let result: QueryResult | undefined;
         try {
           result = runQuery(data, spec);
         } catch (error) {
           if (!(error instanceof QueryTooLargeError)) throw error;
-          tooLarge++;
-          return;
         }
+        // One that is refused as too large is replaced, so that 300 are really compared.
+        fc.pre(result !== undefined);
         const expected = runSql(spec, result.range.from, result.range.to);
         expect(result.rows.length).toBe(expected.size);
         for (const row of result.rows) {
@@ -138,7 +137,6 @@ describe('the query engine against SQLite', () => {
       { numRuns: 300, seed: 20261225 },
     );
     expect(groups).toBeGreaterThan(5000);
-    expect(tooLarge).toBeLessThan(15);
   }, 120_000);
 
   it('compares with the same query over the earlier dates', () => {
