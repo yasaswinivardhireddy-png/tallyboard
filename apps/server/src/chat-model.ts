@@ -7,7 +7,7 @@ export type ModelOptions = { baseUrl: string; model: string; apiKey?: string | u
  * The reply is held to a JSON schema, and the caller checks it again.
  */
 export function chatModel({ baseUrl, model, apiKey }: ModelOptions): Complete {
-  return async ({ system, question, schema }, signal) => {
+  return async ({ system, examples, question, schema }, signal) => {
     const response = await fetch(`${baseUrl.replace(/\/$/, '')}/chat/completions`, {
       method: 'POST',
       signal,
@@ -19,6 +19,11 @@ export function chatModel({ baseUrl, model, apiKey }: ModelOptions): Complete {
         max_tokens: 400,
         messages: [
           { role: 'system', content: system },
+          // Models follow what they seem to have answered before more closely than any instruction.
+          ...examples.flatMap(({ question: asked, reply }) => [
+            { role: 'user', content: asked },
+            { role: 'assistant', content: reply },
+          ]),
           { role: 'user', content: question },
         ],
         response_format: { type: 'json_schema', json_schema: { name: 'query_form', strict: true, schema } },

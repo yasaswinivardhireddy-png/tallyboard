@@ -134,8 +134,8 @@ type BodyProps = Selection & { title: string; spec: QuerySpec; chart: Chart; hei
 function CardBody({ title, spec, chart, height, selected, onSelect }: BodyProps) {
   const { data, error, isPlaceholderData, refetch } = useData(spec);
   const summaryId = useId();
-  if (error) return <ErrorMessage error={error} onRetry={() => void refetch()} />;
   if (!data) {
+    if (error) return <ErrorMessage error={error} onRetry={() => void refetch()} />;
     return (
       <div style={{ minHeight: `${height}rem` }} aria-busy="true">
         <span className="sr-only">Loading {title}</span>

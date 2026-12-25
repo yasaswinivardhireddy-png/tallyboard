@@ -3,10 +3,10 @@ import {
   changeOf,
   chartsFor,
   describeResult,
-  formatPeriod,
   formatValue,
   type MeasureId,
   measure,
+  periodName,
   type QueryResult,
   type QuerySpec,
 } from '@tallyboard/core';
@@ -21,6 +21,13 @@ const BARS_SHOWN = 6;
 
 function Change({ spec, result }: { spec: QuerySpec; result: QueryResult }) {
   const change = changeOf(result.totals.values[0], result.totals.previous?.[0], measure(spec.measures[0] as MeasureId));
+  if (spec.compare && !result.previousRange) {
+    return (
+      <AppText kind="small" tone="muted">
+        No earlier data
+      </AppText>
+    );
+  }
   if (!change) return null;
   const arrow = change.tone === 'neutral' ? '' : change.ratio > 0 ? '\u2191 ' : '\u2193 ';
   return (
@@ -41,7 +48,7 @@ function Bars({ spec, result }: { spec: QuerySpec; result: QueryResult }) {
   return (
     <View style={styles.bars}>
       {rows.map((row) => {
-        const name = [row.time && spec.grain && formatPeriod(row.time, spec.grain), ...row.keys].filter(Boolean).join(', ');
+        const name = [row.time && periodName(row.time, spec, result), ...row.keys].filter(Boolean).join(', ');
         const value = formatValue(row.values[0], format, true);
         return (
           <View key={name} accessible accessibilityLabel={`${name}, ${value}`} style={styles.bar}>

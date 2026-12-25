@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { useReturnFocus } from '@/hooks/use-return-focus';
 
 type Field = { name: string; label: string; value: string; isOptional?: boolean; maxLength: number };
 
@@ -16,6 +17,8 @@ type Props = {
   isPending?: boolean;
   error?: Error | null;
   onSubmit: (values: Record<string, string>) => void;
+  /** The id of the element that gets the focus afterwards. By default it is the one that had it before. */
+  returnFocusTo?: string | undefined;
   children?: ReactNode;
 };
 
@@ -30,9 +33,11 @@ export function FormDialog({
   isPending = false,
   error,
   onSubmit,
+  returnFocusTo,
   children,
 }: Props) {
   const id = useId();
+  const returnFocus = useReturnFocus(returnFocusTo);
   const [missing, setMissing] = useState<string | null>(null);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -56,7 +61,7 @@ export function FormDialog({
         onOpenChange(open);
       }}
     >
-      <DialogContent>
+      <DialogContent {...returnFocus}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

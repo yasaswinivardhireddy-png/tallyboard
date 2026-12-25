@@ -1,8 +1,8 @@
 import { canonicalFilters } from '../canonical.ts';
-import { addMonths, type Compare, type DateRange, type Day, fromDay, resolveRange, startOf, toDay } from '../dates.ts';
+import { addMonths, type Compare, type DateRange, type Day, fromDay, isIsoDate, resolveRange, startOf, toDay } from '../dates.ts';
 import { DIMENSION_IDS, type DimensionId, dimension, type Grain, MEASURE_IDS, type MeasureId, measure } from '../model.ts';
-import type { Filter, QuerySpec } from '../spec.ts';
-import { closestMember, MEMBER_NAMES, type Member, memberNamed, normalize } from './vocabulary.ts';
+import type { QuerySpec } from '../spec.ts';
+import { closestMember, MEMBER_NAMES, type Member, memberNamed, normalize, toFilters } from './vocabulary.ts';
 
 export type Answer = {
   /** Null when the question isn't about anything in the semantic model. */
@@ -83,24 +83,36 @@ function takeCompare(q: Reader): Compare | undefined {
   return undefined;
 }
 
-function takeRange(q: Reader, today: Day): DateRange | undefined {
-  const iso = q.take(/ (?:from |between )?(\d{4}-\d{2}-\d{2})(?: (?:to|and|until|till|through|-) )(\d{4}-\d{2}-\d{2}) /);
-  if (iso) return { from: iso[1] as string, to: iso[2] as string };
+const UNREADABLE = 'These dates could not be read, so this shows the last 90 days.';
 
-  const span = q.take(new RegExp(` (?:from |between )${MONTH}(?: (\\d{4}))? (?:to|and|until|till|through) ${MONTH}(?: (\\d{4}))? `));
+function takeRange(q: Reader, today: Day, notes: string[]): DateRange | undefined {
+  const giveUp = (): DateRange => {
+    notes.push(UNREADABLE);
+    return 'last_90_days';
+  };
+  const iso = q.take(/ (?:from |between )?(\d{4}-\d{2}-\d{2})(?: (?:to|and|until|till|through|-) )(\d{4}-\d{2}-\d{2}) /);
+  if (iso) {
+    const [from, to] = [iso[1] as string, iso[2] as string].toSorted() as [string, string];
+    return isIsoDate(from) && isIsoDate(to) ? { from, to } : giveUp();
+  }
+
+  const span = q.take(new RegExp(` (?:from |between )${MONTH}(?: (20\\d{2}))? (?:to|and|until|till|through) ${MONTH}(?: (20\\d{2}))? `));
   if (span) {
     const to = monthRange(span[3] as string, span[4] ? Number(span[4]) : undefined, today) as { from: string; to: string };
-    const from = monthRange(span[1] as string, Number(span[2] ?? to.from.slice(0, 4)), today) as { from: string; to: string };
-    if (from.from <= to.to) return { from: from.from, to: to.to };
+    const year = Number(span[2] ?? to.from.slice(0, 4));
+    const startOfMonth = (y: number) => (monthRange(span[1] as string, y, today) as { from: string }).from;
+    // "From December to January" starts in the year before.
+    const from = !span[2] && startOfMonth(year) > to.from ? startOfMonth(year - 1) : startOfMonth(year);
+    return from <= to.to ? { from, to: to.to } : giveUp();
   }
-  const since = q.take(new RegExp(` since (?:the (?:start|beginning) of )?${MONTH}(?: (\\d{4}))? `));
+  const since = q.take(new RegExp(` since (?:the (?:start|beginning) of )?${MONTH}(?: (20\\d{2}))? `));
   if (since)
     return {
       from: (monthRange(since[1] as string, since[2] ? Number(since[2]) : undefined, today) as { from: string }).from,
       to: fromDay(today),
     };
 
-  const quarter = q.take(/ (?:in |during |for )?(?:q([1-4])|(first|second|third|fourth) quarter)(?: (?:of )?(\d{4}))? /);
+  const quarter = q.take(/ (?:in |during |for )?(?:q([1-4])|(first|second|third|fourth) quarter)(?: (?:of )?(20\d{2}))? /);
   if (quarter) {
     const n = quarter[1] ? Number(quarter[1]) : ['first', 'second', 'third', 'fourth'].indexOf(quarter[2] as string) + 1;
     const year = Number(quarter[3] ?? fromDay(today).slice(0, 4));
@@ -108,7 +120,7 @@ function takeRange(q: Reader, today: Day): DateRange | undefined {
     if (!quarter[3] && start > today) start = addMonths(start, -12);
     return { from: fromDay(start), to: fromDay(Math.min(addMonths(start, 3) - 1, Math.max(today, start))) };
   }
-  const month = q.take(new RegExp(` (?:in |during |for )?${MONTH}(?: (?:of )?(\\d{4}))? `));
+  const month = q.take(new RegExp(` (?:in |during |for )?${MONTH}(?: (?:of )?(20\\d{2}))? `));
   if (month) return monthRange(month[1] as string, month[2] ? Number(month[2]) : undefined, today);
 
   const count = q.take(
@@ -189,14 +201,18 @@ function takeRanking(q: Reader): Ranking {
   const after = q.take(new RegExp(` (?:the )?${NUMBER} ${ORDER_WORDS}(?: performing| selling)? `));
   if (after) return { order: orderOf(after[2] as string), limit: toNumber(after[1] as string) };
   const alone = q.take(new RegExp(` ${ORDER_WORDS} `));
-  return alone ? { order: orderOf(alone[1] as string) } : {};
+  if (!alone) return {};
+  // "Which 3 departments have the worst margin rate?" has the number in front of the dimension.
+  const count = q.take(new RegExp(` ${NUMBER} (?=(?:${DIMENSION_WORDS.map(({ pattern }) => pattern).join('|')}) )`));
+  return { order: orderOf(alone[1] as string), ...(count && { limit: toNumber(count[1] as string) }) };
 }
+
 /** Longest first, so "store format" is not read as "store". */
 const DIMENSION_WORDS = DIMENSION_IDS.flatMap((id) =>
   dimension(id).synonyms.map((word) => ({
     id,
     length: word.length,
-    pattern: word.endsWith('y') ? `${word.slice(0, -1)}(?:y|ies)` : `${word}s?`,
+    pattern: /[^aeiou]y$/.test(word) ? `${word.slice(0, -1)}(?:y|ies)` : `${word}s?`,
   })),
 ).sort((a, b) => b.length - a.length);
 
@@ -232,9 +248,12 @@ function takeMeasures(q: Reader): MeasureId[] {
 const NEGATIONS =
   '(?:excluding|exclude|except(?: for)?|without|not(?: in| including)?|other than|apart from|ignoring|leaving out|outside(?: of)?)';
 
-function takeFilters(q: Reader, notes: string[]): Filter[] {
-  const kept = new Map<DimensionId, Set<string>>();
-  const removed = new Map<DimensionId, Set<string>>();
+/** Values that a question names, and the ones that it leaves out. */
+export type Names = { kept: Map<DimensionId, Set<string>>; removed: Map<DimensionId, Set<string>> };
+
+function takeNames(q: Reader, notes: string[]): Names {
+  const kept: Names['kept'] = new Map();
+  const removed: Names['removed'] = new Map();
   const add = (member: Member, negated: boolean) => {
     const target = negated ? removed : kept;
     target.set(member.dimension, new Set([...(target.get(member.dimension) ?? []), ...member.values]));
@@ -273,27 +292,36 @@ function takeFilters(q: Reader, notes: string[]): Filter[] {
     }
   }
 
-  const filters: Filter[] = [...kept].map(([id, values]) => ({ dimension: id, values: [...values] }));
-  for (const [id, values] of removed) filters.push({ dimension: id, values: dimension(id).values.filter((v) => !values.has(v)) });
-  return filters;
+  return { kept, removed };
 }
 
-/** Reads a question with rules alone. It is instant, works offline and is the fallback when no language model is available. */
-export function interpret(question: string, today: Day): Answer {
+/** Finds everything in a question that the rules know. A language model gets the names and dates from here as well. */
+export function readParts(question: string, today: Day) {
   const notes: string[] = [];
   const q = new Reader(normalize(question));
   const compare = takeCompare(q);
-  const askedRange = takeRange(q, today);
-  const askedGrain = takeGrain(q, compare !== undefined);
+  const range = takeRange(q, today, notes);
+  const grain = takeGrain(q, compare !== undefined);
   const ranking = takeRanking(q);
   // Values come before dimensions and measures: "store" is a word in the value "In store".
-  const channelInStore = q.text.includes(' in store ') || q.text.includes(' in-store ') ? q.take(/ in[- ]store /) : null;
+  const isInStore = Boolean(q.take(/ in[- ]store /));
   const dimensions = takeDimensions(q, ranking.order !== undefined).slice(0, 2);
   const measures = takeMeasures(q);
-  const filters = takeFilters(q, notes);
-  if (channelInStore) filters.push({ dimension: 'channel', values: ['In store'] });
+  const names = takeNames(q, notes);
+  if (isInStore) names.kept.set('channel', new Set([...(names.kept.get('channel') ?? []), 'In store']));
+  return { compare, range, grain, ranking, dimensions, measures, names, rest: q.text, notes };
+}
 
-  const ignored = q.text.split(/[ |]+/).filter((word) => word.length > 2 && !STOPWORDS.has(word) && !/^\d+$/.test(word));
+/** Picks a grain for a trend that has no named period. */
+export const grainOver = (range: DateRange, today: Day): Grain => grainFor(...resolveRange(range, startOf('day', today - 729), today));
+
+/** Reads a question with rules alone. It is instant, works offline and is the fallback when no language model is available. */
+export function interpret(question: string, today: Day): Answer {
+  const { compare, range: askedRange, grain: askedGrain, ranking, dimensions, measures, names, rest, notes } = readParts(question, today);
+  const filters = toFilters(names.kept, names.removed);
+  const ignored = rest.split(/[ |]+/).filter((word) => word.length > 2 && !STOPWORDS.has(word) && !/^\d+$/.test(word));
+  // "How much did we sell last month?" names no measure, but can only mean one.
+  if (measures.length === 0 && ignored.length === 0 && / (sell|sells|sold) /.test(rest)) measures.push('sales');
   // "Book a flight to Dallas" names a store, but a value next to unknown words is not a question about sales.
   if (measures.length === 0 && dimensions.length === 0 && (filters.length === 0 || ignored.length > 0)) {
     return { spec: null, notes: ['I can only answer questions about sales, units, orders, margin, returns and baskets.'], source: 'rules' };
@@ -303,7 +331,7 @@ export function interpret(question: string, today: Day): Answer {
   if (!askedRange) notes.push('No dates were given, so this shows the last 90 days.');
 
   const range = askedRange ?? 'last_90_days';
-  const grain = askedGrain === 'auto' ? grainFor(...resolveRange(range, startOf('day', today - 729), today)) : askedGrain;
+  const grain = askedGrain === 'auto' ? grainOver(range, today) : askedGrain;
   const chosen = (measures.length > 0 ? measures : (['sales'] as MeasureId[])).slice(0, 4);
   const direction = ranking.order && directionOf(ranking.order, chosen[0] as MeasureId);
   return {

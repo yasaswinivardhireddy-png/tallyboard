@@ -106,8 +106,9 @@ export default function RowsPage() {
   const lastShown = items.at(-1)?.index ?? 0;
 
   useEffect(() => {
-    if (lastShown >= rows.length - LOAD_AHEAD && hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [lastShown, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
+    // After an error a person decides when to try again. Otherwise every failure would start the next request.
+    if (!error && lastShown >= rows.length - LOAD_AHEAD && hasNextPage && !isFetchingNextPage) void fetchNextPage();
+  }, [error, lastShown, rows.length, hasNextPage, isFetchingNextPage, fetchNextPage]);
 
   // A new filter or sort order is a new list, so it starts at the top.
   // biome-ignore lint/correctness/useExhaustiveDependencies: the view is the reason to scroll, not an input
@@ -140,9 +141,8 @@ export default function RowsPage() {
       <p role="status" className="mt-4 text-sm text-muted-foreground">
         {data ? `${total.toLocaleString('en-US')} ${total === 1 ? 'row' : 'rows'}` : 'Loading rows…'}
       </p>
-      {error ? (
-        <ErrorMessage error={error} onRetry={() => void refetch()} />
-      ) : (
+      {error && <ErrorMessage error={error} onRetry={() => void (data ? fetchNextPage() : refetch())} />}
+      {(data || !error) && (
         <section
           ref={scroller}
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a region that scrolls has to be reachable with the keyboard

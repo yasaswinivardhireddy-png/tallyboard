@@ -27,7 +27,7 @@ export default defineConfig({
     {
       command: 'node --disable-warning=ExperimentalWarning apps/server/src/main.ts',
       url: `http://127.0.0.1:${PORT}/healthz`,
-      env: { PORT: String(PORT), DATABASE: ':memory:', REQUESTS_PER_MINUTE: '100000' },
+      env: { PORT: String(PORT), DATABASE: ':memory:', REQUESTS_PER_MINUTE: '100000', SESSIONS_PER_MINUTE: '100000' },
       reuseExistingServer: false,
     },
     {

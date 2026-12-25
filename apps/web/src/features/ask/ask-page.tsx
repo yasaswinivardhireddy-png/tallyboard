@@ -91,13 +91,14 @@ export default function AskPage() {
   const ask = useAsk();
   const [answers, setAnswers] = useState<{ id: number; question: string; answer: Answer }[]>([]);
   const input = useRef<HTMLInputElement>(null);
+  const nextId = useRef(1);
 
   const send = (question: string) => {
     const text = question.trim();
     if (!text) return input.current?.focus();
     ask.mutate(text, {
       onSuccess: (answer) => {
-        setAnswers((before) => [{ id: before.length, question: text, answer }, ...before].slice(0, 10));
+        setAnswers((before) => [{ id: nextId.current++, question: text, answer }, ...before].slice(0, 10));
         if (input.current) input.current.value = '';
       },
     });
@@ -132,7 +133,13 @@ export default function AskPage() {
       <ul aria-label="Examples" className="mt-3 flex flex-wrap gap-2">
         {EXAMPLES.map((example) => (
           <li key={example}>
-            <Button variant="outline" size="sm" className="h-auto min-h-7 py-1 text-left whitespace-normal" onClick={() => send(example)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-auto min-h-7 py-1 text-left whitespace-normal"
+              disabled={ask.isPending}
+              onClick={() => send(example)}
+            >
               {example}
             </Button>
           </li>

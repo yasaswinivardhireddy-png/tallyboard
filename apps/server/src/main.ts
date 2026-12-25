@@ -6,7 +6,15 @@ import { modelFromEnvironment } from './chat-model.ts';
 import { createHttpServer } from './http.ts';
 import { sqliteStore } from './sqlite-store.ts';
 
-const { PORT = '8787', HOST = '127.0.0.1', DATABASE = 'tallyboard.db', SECURE, REQUESTS_PER_MINUTE } = process.env;
+const {
+  PORT = '8787',
+  HOST = '127.0.0.1',
+  DATABASE = 'tallyboard.db',
+  SECURE,
+  BEHIND_PROXY,
+  REQUESTS_PER_MINUTE,
+  SESSIONS_PER_MINUTE,
+} = process.env;
 const webRoot = process.env.WEB_ROOT ?? fileURLToPath(new URL('../../web/dist', import.meta.url));
 
 const started = performance.now();
@@ -17,7 +25,9 @@ const server = await createHttpServer({
   service: createService({ dataset, dashboards: store, complete }),
   webRoot: existsSync(webRoot) ? webRoot : undefined,
   secure: SECURE === '1',
+  isBehindProxy: BEHIND_PROXY === '1',
   ...(REQUESTS_PER_MINUTE && { requestsPerMinute: Number(REQUESTS_PER_MINUTE) }),
+  ...(SESSIONS_PER_MINUTE && { sessionsPerMinute: Number(SESSIONS_PER_MINUTE) }),
 });
 
 server.listen(Number(PORT), HOST, () => {

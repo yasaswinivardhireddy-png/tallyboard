@@ -85,6 +85,8 @@ test('an answer and a table view have no accessibility violations', async ({ pag
 });
 
 test('nothing is cut off on a screen 320 pixels wide', async ({ page }) => {
+  // Eight pages with a full scan each take longer than one page.
+  test.setTimeout(150_000);
   await page.setViewportSize({ width: 320, height: 640 });
   for (const { path, ready } of PAGES) {
     await open(page, path, ready);
@@ -102,6 +104,27 @@ test('the first tab stop skips the navigation', async ({ page, browserName }) =>
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
   await expect(page.getByRole('checkbox', { name: 'Units sold' })).toBeFocused();
+});
+
+test('a dialog gives the focus back to the button that led to it', async ({ page }) => {
+  await open(page, '/dashboards/returns', 'Return rate by week');
+  const options = page.getByRole('button', { name: 'Options for "Return rate by week"' });
+  await options.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('menuitem', { name: 'Rename' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('textbox', { name: 'Name' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(options).toBeFocused();
+
+  for (const name of ['Rename', 'Delete']) {
+    const button = page.getByRole('button', { name, exact: true });
+    await button.focus();
+    await page.keyboard.press('Enter');
+    await expect(page.getByRole(name === 'Delete' ? 'alertdialog' : 'dialog')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(button).toBeFocused();
+  }
 });
 
 test('a dashboard can be filtered and changed without a mouse', async ({ page }) => {

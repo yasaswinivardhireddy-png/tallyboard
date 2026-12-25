@@ -13,6 +13,7 @@ const light = {
   selected: '#e6eafb',
   good: '#11693a',
   bad: '#b3231d',
+  lines: ['#2548c2', '#b4560b', '#0b766e', '#a3219b', '#5b6b12'],
 };
 
 const dark: typeof light = {
@@ -27,6 +28,7 @@ const dark: typeof light = {
   selected: '#27345e',
   good: '#6fd79b',
   bad: '#ff9d92',
+  lines: ['#93aefc', '#f3ac5c', '#5fcfc4', '#ee93e4', '#bccf62'],
 };
 
 export type Colors = typeof light;

@@ -83,7 +83,7 @@ test('scripts can read neither the session cookie nor find the token in storage'
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Dashboards' })).toBeVisible();
   const [cookie] = await context.cookies();
-  expect(cookie).toMatchObject({ name: 'tallyboard', httpOnly: true, sameSite: 'Strict' });
+  expect(cookie).toMatchObject({ name: 'tallyboard', httpOnly: true, sameSite: 'Lax' });
   const readable = await page.evaluate(() => ({ cookie: document.cookie, stored: JSON.stringify({ ...localStorage, ...sessionStorage }) }));
   expect(readable.cookie).toBe('');
   expect(readable.stored).toBe('{}');
@@ -92,8 +92,9 @@ test('scripts can read neither the session cookie nor find the token in storage'
 test('another site can not change anything, even with the cookie', async ({ page, context }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Dashboards' })).toBeVisible();
-  const before = await (await context.request.get('/api/dashboards')).json();
-  const forged = await context.request.delete('/api/dashboards/returns');
-  expect(forged.status()).toBe(403);
-  expect(await (await context.request.get('/api/dashboards')).json()).toHaveLength(before.length);
+  // These requests have the cookie of the page, but not the token that only its own scripts know.
+  expect((await context.request.delete('/api/dashboards/returns')).status()).toBe(403);
+  expect((await context.request.get('/api/dashboards')).status()).toBe(403);
+  await page.reload();
+  await expect(page.getByRole('link', { name: /^Returns watch/ })).toBeVisible();
 });

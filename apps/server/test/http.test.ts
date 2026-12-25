@@ -1,11 +1,11 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { createServer, type Server } from 'node:http';
+import { createServer, get, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { Dashboard, Session } from '@tallyboard/core';
+import type { Dashboard, Session, User } from '@tallyboard/core';
 import { createDataset } from '@tallyboard/core/engine';
-import { createService, memoryStore } from '@tallyboard/core/service';
+import { createService, memoryStore, USERS } from '@tallyboard/core/service';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { chatModel } from '../src/chat-model.ts';
 import { createHttpServer, type HttpOptions } from '../src/http.ts';
@@ -37,7 +37,7 @@ async function open(options: Partial<HttpOptions> = {}) {
   let cookie = '';
   let csrf = '';
   const send = async (path: string, init: RequestInit & { headers?: Record<string, string> } = {}) => {
-    const response = await fetch(base + path, { ...init, headers: { ...(cookie && { cookie }), ...init.headers } });
+    const response = await fetch(base + path, { ...init, headers: { ...(cookie && { cookie }), 'x-csrf-token': csrf, ...init.headers } });
     const set = response.headers.get('set-cookie');
     if (set) cookie = set.split(';')[0] as string;
     return response;
@@ -45,7 +45,7 @@ async function open(options: Partial<HttpOptions> = {}) {
   const session = (await (await send('/api/session')).json()) as Session;
   csrf = session.csrfToken;
   const write = (method: string, path: string, body: unknown, headers: Record<string, string> = {}) =>
-    send(path, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', 'x-csrf-token': csrf, ...headers } });
+    send(path, { method, body: JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } });
   return {
     base,
     send,
@@ -66,7 +66,7 @@ describe('sessions', () => {
     const browser = await open();
     const response = await fetch(`${browser.base}/api/session`);
     const cookie = response.headers.get('set-cookie') ?? '';
-    expect(cookie).toMatch(/HttpOnly; SameSite=Strict/);
+    expect(cookie).toMatch(/HttpOnly; SameSite=Lax/);
     const secure = await open({ secure: true });
     const strict = (await fetch(`${secure.base}/api/session`)).headers.get('set-cookie') ?? '';
     expect(strict).toMatch(/^__Host-tallyboard=.*; Secure$/);
@@ -79,14 +79,28 @@ describe('sessions', () => {
 
   it('starts a new session for a new account, and the old one stops working', async () => {
     const browser = await open();
-    const old = browser.cookie();
+    const old = { cookie: browser.cookie(), 'x-csrf-token': browser.session.csrfToken };
     const switched = await browser.write('POST', '/api/session', { userId: 'luis' });
     const session = (await switched.json()) as Session;
     expect(session.user.name).toBe('Luis Ortega');
-    expect(browser.cookie()).not.toBe(old);
-    expect((await fetch(browser.base + byRegion, { headers: { cookie: old } })).status).toBe(401);
+    expect(browser.cookie()).not.toBe(old.cookie);
+    expect((await fetch(browser.base + byRegion, { headers: old })).status).toBe(401);
+    // Another tab shares the new cookie but still has the token of the old account. It gets no data under the wrong name.
+    expect((await browser.send(byRegion)).status).toBe(403);
+    browser.setToken(session.csrfToken);
     const rows = ((await (await browser.send(byRegion)).json()) as { rows: { keys: string[] }[] }).rows;
     expect(rows.map((r) => r.keys[0])).toEqual(['West']);
+  });
+});
+
+describe('new sessions', () => {
+  it('are limited per address, whatever the visitor writes into the header', async () => {
+    const { base } = await open({ sessionsPerMinute: 3, isBehindProxy: true });
+    const visit = async (forwarded: string) => (await fetch(`${base}/`, { headers: { 'x-forwarded-for': forwarded } })).status;
+    const statuses = [];
+    for (let i = 1; i <= 4; i++) statuses.push(await visit(`192.0.2.${i}, 198.51.100.7`));
+    expect(statuses).toEqual([200, 200, 200, 429]);
+    expect(await visit('198.51.100.8')).toBe(200);
   });
 });
 
@@ -102,6 +116,7 @@ describe('protection against other sites', () => {
     ['no token', { 'x-csrf-token': '' }, 403],
     ['a wrong token', { 'x-csrf-token': 'x'.repeat(43) }, 403],
     ['another origin', { origin: 'https://evil.example' }, 403],
+    ['the origin of a sandboxed page', { origin: 'null' }, 403],
     ['a form content type', { 'content-type': 'text/plain' }, 415],
   ])('rejects a change with %s', async (_, headers, status) => {
     const { write } = await open();
@@ -162,11 +177,20 @@ describe('requests', () => {
     expect(broken.status).toBe(400);
   });
 
-  it('slows down a client that asks too much', async () => {
-    const { write } = await open({ questionsPerMinute: 3 });
-    const statuses = [];
-    for (let i = 0; i < 4; i++) statuses.push((await write('POST', '/api/ask', { question: 'sales' })).status);
-    expect(statuses).toEqual([200, 200, 200, 429]);
+  it('slows down a visitor who asks too much, also after starting over', async () => {
+    const { send, setToken, write } = await open({ questionsPerMinute: 3 });
+    const ask = async () => (await write('POST', '/api/ask', { question: 'sales' })).status;
+    expect([await ask(), await ask(), await ask(), await ask()]).toEqual([200, 200, 200, 429]);
+    const fresh = (await (await send('/api/session', { headers: { cookie: '' } })).json()) as Session;
+    setToken(fresh.csrfToken);
+    expect(await ask()).toBe(429);
+  });
+
+  it('answers an address that is not valid with an error of the visitor, not of the server', async () => {
+    const { base } = await open();
+    const { hostname, port } = new URL(base);
+    const status = await new Promise((resolve) => get({ hostname, port, path: '//' }, (response) => resolve(response.resume().statusCode)));
+    expect(status).toBe(400);
   });
 });
 
@@ -211,6 +235,23 @@ describe('storage', () => {
     expect(second.list('maya')).toEqual([]);
     second.close();
   });
+
+  it('gives a new person sample dashboards, and never brings back the ones they deleted', async () => {
+    const maya = USERS[0] as User;
+    const start = async () => {
+      const dashboards = sqliteStore(join(folder, 'samples.db'));
+      const service = createService({ dataset, dashboards });
+      const { body } = await service(maya, { method: 'GET', path: '/api/dashboards', search: '' });
+      return { dashboards, service, found: body as Dashboard[] };
+    };
+    const first = await start();
+    expect(first.found).toHaveLength(3);
+    for (const { id } of first.found) await first.service(maya, { method: 'DELETE', path: `/api/dashboards/${id}`, search: '' });
+    first.dashboards.close();
+    const second = await start();
+    expect(second.found).toEqual([]);
+    second.dashboards.close();
+  });
 });
 
 describe('the language model client', () => {
@@ -228,12 +269,19 @@ describe('the language model client', () => {
     });
     const base = await listen(server);
     const complete = chatModel({ baseUrl: `${base}/v1/`, model: 'test', apiKey: 'secret' });
-    const reply = await complete({ system: 's', question: 'q', schema: { type: 'object' } }, AbortSignal.timeout(5000));
+    const examples = [{ question: 'before', reply: '{}' }];
+    const reply = await complete({ system: 's', examples, question: 'q', schema: { type: 'object' } }, AbortSignal.timeout(5000));
     expect(reply).toBe('{"answerable":false}');
     expect(received?.authorization).toBe('Bearer secret');
     expect(received?.body).toMatchObject({
       model: 'test',
       temperature: 0,
+      messages: [
+        { role: 'system', content: 's' },
+        { role: 'user', content: 'before' },
+        { role: 'assistant', content: '{}' },
+        { role: 'user', content: 'q' },
+      ],
       response_format: { type: 'json_schema', json_schema: { schema: { type: 'object' } } },
     });
   });

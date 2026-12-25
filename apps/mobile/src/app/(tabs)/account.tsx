@@ -40,6 +40,11 @@ export default function AccountScreen() {
             );
           })}
         </View>
+        {switchUser.error && (
+          <AppText kind="small" tone="bad" accessibilityRole="alert">
+            The account was not changed. {switchUser.error.message}
+          </AppText>
+        )}
       </Card>
       {info && (
         <AppText kind="small" tone="muted">

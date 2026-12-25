@@ -1,4 +1,4 @@
-import type { Widget } from '@tallyboard/core';
+import type { QuerySpec, Widget } from '@tallyboard/core';
 import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesCombinedIcon, EllipsisVerticalIcon, PencilIcon, Trash2Icon } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { Button } from '@/components/ui/button';
@@ -16,8 +16,13 @@ import { specLink } from '@/lib/url-state';
 
 const SIZES: Record<Widget['size'], string> = { small: 'Small', medium: 'Half width', large: 'Full width' };
 
+/** Lets a dialog that was opened from the menu give the focus back to its button. */
+export const menuId = (widget: Widget) => `options-${widget.id}`;
+
 type Props = {
   widget: Widget;
+  /** The query on screen, with the dates and filters of the dashboard. */
+  spec: QuerySpec;
   isFirst: boolean;
   isLast: boolean;
   onMove: (step: -1 | 1) => void;
@@ -27,17 +32,17 @@ type Props = {
 };
 
 /** Everything that can be done to a chart. Moving works from here, so nobody needs to be able to drag (WCAG 2.5.7). */
-export function WidgetMenu({ widget, isFirst, isLast, onMove, onResize, onRename, onRemove }: Props) {
+export function WidgetMenu({ widget, spec, isFirst, isLast, onMove, onResize, onRename, onRemove }: Props) {
   const navigate = useNavigate();
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`Options for "${widget.title}"`}>
+        <Button id={menuId(widget)} variant="ghost" size="icon-sm" aria-label={`Options for "${widget.title}"`}>
           <EllipsisVerticalIcon />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-52">
-        <DropdownMenuItem onSelect={() => void navigate(specLink(widget.query))}>
+        <DropdownMenuItem onSelect={() => void navigate(specLink(spec))}>
           <ChartNoAxesCombinedIcon />
           Open in Explore
         </DropdownMenuItem>

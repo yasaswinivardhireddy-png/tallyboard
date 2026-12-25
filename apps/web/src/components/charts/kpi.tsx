@@ -63,6 +63,7 @@ export function Kpi({ spec, result }: Props) {
     <div className="flex flex-col gap-2">
       <p className="text-2xl font-semibold tracking-tight tabular-nums">{formatValue(value, definition.format, true)}</p>
       <p className="min-h-5 text-sm text-muted-foreground">
+        {spec.compare && !result.previousRange && `No data for the ${spec.compare === 'previous_year' ? 'year' : 'period'} before`}
         {change && (
           <>
             <ChangeText change={change} /> on the {spec.compare === 'previous_year' ? 'year' : 'period'} before

@@ -20,6 +20,8 @@ export type DashboardStore = {
   list(owner: string): Dashboard[];
   put(owner: string, dashboard: Dashboard): void;
   delete(owner: string, id: string): void;
+  /** True the first time that it is called for a person. New people get a few dashboards to start with. */
+  isNewOwner(owner: string): boolean;
 };
 
 export const VITALS = ['LCP', 'INP', 'CLS', 'FCP', 'TTFB', 'ERROR'] as const;

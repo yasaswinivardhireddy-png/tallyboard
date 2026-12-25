@@ -1,4 +1,4 @@
-import { ApiProvider, createQueryClient } from '@tallyboard/core/react';
+import { ApiProvider, applySession, createQueryClient } from '@tallyboard/core/react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { setNonce } from 'get-nonce';
 import { StrictMode } from 'react';
@@ -27,7 +27,7 @@ if (isCacheOff) sessionStorage.setItem('cache', 'off');
 const queryClient = createQueryClient(isCacheOff ? { staleTime: 0, gcTime: 0 } : {});
 
 const session = takeSessionFromPage();
-if (session) queryClient.setQueryData(['session'], session);
+if (session) applySession(queryClient, session);
 
 createRoot(document.getElementById('root') as HTMLElement, {
   // Errors that a boundary caught are still worth counting.
@@ -38,7 +38,8 @@ createRoot(document.getElementById('root') as HTMLElement, {
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
         <ApiProvider api={api}>
-          <BrowserRouter basename={import.meta.env.BASE_URL}>
+          {/* Without transitions a click is on screen before the next one, so two quick filters never overwrite each other. */}
+          <BrowserRouter basename={import.meta.env.BASE_URL} useTransitions={false}>
             <Toaster>
               <App />
             </Toaster>

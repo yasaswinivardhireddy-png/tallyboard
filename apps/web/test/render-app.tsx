@@ -22,14 +22,14 @@ function Address({ onChange }: { onChange: (address: string) => void }) {
  * Renders the whole app on a page. Behind it is the real service, not a mock, so these tests also fail when the
  * front end and the API stop agreeing. `fail` makes chosen requests go wrong.
  */
-export function renderApp(path: string, { fail }: { fail?: (method: string, path: string) => boolean } = {}) {
+export function renderApp(path: string, { fail }: { fail?: (method: string, path: string) => boolean | Promise<boolean> } = {}) {
   const service = createService({ dataset, dashboards: memoryStore() });
   let user = USERS[0] as User;
   const requests: string[] = [];
   const transport: Transport = async (target, init) => {
     const url = new URL(target, 'http://test');
     requests.push(`${init.method} ${url.pathname}`);
-    if (fail?.(init.method, url.pathname))
+    if (await fail?.(init.method, url.pathname))
       return Response.json({ error: { code: 'internal', message: 'The disk is full.' } }, { status: 500 });
     if (url.pathname === '/api/session') {
       if (init.method === 'POST') user = USERS.find((u) => u.id === JSON.parse(init.body ?? '{}').userId) ?? user;

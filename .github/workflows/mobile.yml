@@ -30,10 +30,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
+      # The runner already has this Java, so the build doesn't depend on a download from another site.
+      - name: Use Java 21
+        run: |
+          echo "JAVA_HOME=${JAVA_HOME_21_X64:?}" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_X64/bin" >> "$GITHUB_PATH"
       - run: npm ci --no-audit --no-fund
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
@@ -67,7 +68,9 @@ jobs:
           profile: pixel_7
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          # On a slow machine the home screen of the emulator can stop responding, and its message would cover the app.
           script: |
+            adb shell settings put global hide_error_dialogs 1
             adb install apps/mobile/android/app/build/outputs/apk/release/app-release.apk
             mkdir -p reports/android && cd reports/android && maestro test ../../apps/mobile/.maestro/android.yaml
       - uses: actions/upload-artifact@v7
@@ -102,10 +105,11 @@ jobs:
           set -o pipefail
           xcodebuild -workspace Tallyboard.xcworkspace -scheme Tallyboard -configuration Release -sdk iphonesimulator \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO | tail -n 60
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
+      # The runner already has this Java, so the build doesn't depend on a download from another site.
+      - name: Use Java 21
+        run: |
+          echo "JAVA_HOME=${JAVA_HOME_21_arm64:?}" >> "$GITHUB_ENV"
+          echo "$JAVA_HOME_21_arm64/bin" >> "$GITHUB_PATH"
       - name: Install Maestro
         run: |
           curl -fsSL https://get.maestro.mobile.dev | bash

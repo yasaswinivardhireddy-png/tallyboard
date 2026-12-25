@@ -11,8 +11,13 @@ const DAY = 24 * 60 * 60 * 1000;
 /** What a person has seen today can be opened again without a connection, for example on the shop floor. */
 export const queryClient = createQueryClient({ gcTime: DAY, networkMode: 'offlineFirst' });
 
+const persister = createAsyncStoragePersister({ storage: AsyncStorage, key: 'tallyboard-cache', throttleTime: 2000 });
+
+/** Writing waits two seconds. Without this, an app that is closed in that time would open with the last person's data. */
+export const forgetStoredData = (): void => void persister.removeClient();
+
 export const persistOptions: Omit<PersistQueryClientOptions, 'queryClient'> = {
-  persister: createAsyncStoragePersister({ storage: AsyncStorage, key: 'tallyboard-cache', throttleTime: 2000 }),
+  persister,
   maxAge: DAY,
   buster: 'v1',
   dehydrateOptions: {

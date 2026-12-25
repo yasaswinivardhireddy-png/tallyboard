@@ -13,9 +13,9 @@ export function Heatmap({ spec, result }: { spec: QuerySpec; result: QueryResult
             <th scope="col" className="w-32 text-left font-medium text-muted-foreground">
               {dimension(spec.dimensions[0] as DimensionId).label}
             </th>
-            {columns.map((column) => (
-              <th key={column} scope="col" className="px-1 pb-1 text-right font-medium text-muted-foreground">
-                {column}
+            {columns.map(({ key, label }) => (
+              <th key={key} scope="col" className="px-1 pb-1 text-right font-medium text-muted-foreground">
+                {label}
               </th>
             ))}
           </tr>
@@ -28,7 +28,7 @@ export function Heatmap({ spec, result }: { spec: QuerySpec; result: QueryResult
               </th>
               {row.cells.map((cell, i) => (
                 <td
-                  key={columns[i]}
+                  key={columns[i]?.key}
                   data-cell=""
                   className={cn(
                     'h-7 rounded-sm px-2 text-right tabular-nums',

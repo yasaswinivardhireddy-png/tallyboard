@@ -22,8 +22,9 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { type Change, insertWidget, moveWidget, removeWidget, rename, updateWidget } from '@/features/dashboards/changes';
-import { WidgetMenu } from '@/features/dashboards/widget-menu';
+import { menuId, WidgetMenu } from '@/features/dashboards/widget-menu';
 import { usePageTitle } from '@/hooks/use-page-title';
+import { useReturnFocus } from '@/hooks/use-return-focus';
 import { type Scope, toggleValue, useScope } from '@/lib/url-state';
 
 const SPAN: Record<Widget['size'], string> = { small: '', medium: 'sm:col-span-2', large: 'sm:col-span-2 lg:col-span-4' };
@@ -53,6 +54,7 @@ const WidgetCard = memo(function WidgetCard({ widget, scope, position, count, on
   const actions = (
     <WidgetMenu
       widget={widget}
+      spec={spec}
       isFirst={position === 0}
       isLast={position === count - 1}
       onMove={(step) => onChange(moveWidget(widget.id, step), `Moved "${widget.title}" to place ${position + step + 1} of ${count}.`)}
@@ -76,18 +78,18 @@ const WidgetCard = memo(function WidgetCard({ widget, scope, position, count, on
 
 function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const [scope, setScope] = useScope({ range: dashboard.range, compare: dashboard.compare });
-  const { mutate } = useChangeDashboard(dashboard.id);
-  const remove = useDeleteDashboard();
   const navigate = useNavigate();
   const toast = useToast();
+  const { mutate } = useChangeDashboard(dashboard.id, (error) => toast({ message: `Your change was not saved. ${error.message}` }));
+  const remove = useDeleteDashboard((error) => toast({ message: `The dashboard was not deleted. ${error.message}` }));
+  const returnFocus = useReturnFocus();
   const [renaming, setRenaming] = useState<'dashboard' | Widget | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
 
   const change = useCallback(
     (edit: Change, done?: string, undo?: Change) => {
-      const onError = (error: Error) => toast({ message: `Your change was not saved. ${error.message}` });
-      mutate(edit, { onError });
-      if (done) toast({ message: done, ...(undo && { action: { label: 'Undo', run: () => mutate(undo, { onError }) } }) });
+      mutate(edit);
+      if (done) toast({ message: done, ...(undo && { action: { label: 'Undo', run: () => mutate(undo) } }) });
     },
     [mutate, toast],
   );
@@ -151,6 +153,7 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         <FormDialog
           isOpen
           onOpenChange={() => setRenaming(null)}
+          returnFocusTo={renaming === 'dashboard' ? undefined : menuId(renaming)}
           title={renaming === 'dashboard' ? 'Rename dashboard' : 'Rename chart'}
           description={renaming === 'dashboard' ? 'The new name shows for everyone who opens it.' : 'The data stays the same.'}
           submitLabel="Save name"
@@ -170,7 +173,7 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       )}
 
       <AlertDialog open={isDeleting} onOpenChange={setIsDeleting}>
-        <AlertDialogContent>
+        <AlertDialogContent {...returnFocus}>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete "{dashboard.name}"?</AlertDialogTitle>
             <AlertDialogDescription>Its {dashboard.widgets.length} charts go with it. This can't be undone.</AlertDialogDescription>
@@ -185,7 +188,6 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                     toast({ message: `Deleted "${dashboard.name}".` });
                     void navigate('/');
                   },
-                  onError: (error) => toast({ message: `The dashboard was not deleted. ${error.message}` }),
                 })
               }
             >
@@ -202,7 +204,6 @@ export default function DashboardPage() {
   const { id = '' } = useParams();
   const { data: dashboard, error, refetch } = useDashboard(id);
   usePageTitle(dashboard?.name ?? 'Dashboard');
-  if (error) return <ErrorMessage error={error} onRetry={() => void refetch()} />;
-  if (!dashboard) return <Loading label="Loading the dashboard" />;
+  if (!dashboard) return error ? <ErrorMessage error={error} onRetry={() => void refetch()} /> : <Loading label="Loading the dashboard" />;
   return <DashboardView key={id} dashboard={dashboard} />;
 }

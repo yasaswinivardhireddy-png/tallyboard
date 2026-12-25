@@ -121,7 +121,10 @@ export function QueryBuilder({ spec, onChange }: { spec: QuerySpec; onChange: (s
         <Select
           label="Show"
           value={ranking}
-          options={[...Object.entries(RANKINGS), ...(ranking in RANKINGS ? [] : [[ranking, `Top ${spec.limit}`] as const])]}
+          options={[
+            ...Object.entries(RANKINGS),
+            ...(ranking in RANKINGS ? [] : [[ranking, `${spec.sort?.direction === 'asc' ? 'Lowest' : 'Top'} ${spec.limit}`] as const]),
+          ]}
           onChange={(value) => {
             const [direction, limit] = value.split('-') as ['asc' | 'desc' | 'all', string?];
             change({

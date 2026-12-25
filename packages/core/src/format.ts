@@ -35,11 +35,11 @@ export function formatDate(iso: string): string {
   return `${Number(iso.slice(8, 10))} ${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`;
 }
 
-export function formatPeriod(iso: string, grain: Grain): string {
+export function formatPeriod(iso: string, grain: Grain, withYear = false): string {
   const month = Number(iso.slice(5, 7));
   if (grain === 'month') return `${MONTHS[month - 1]} ${iso.slice(0, 4)}`;
   if (grain === 'quarter') return `Q${Math.ceil(month / 3)} ${iso.slice(0, 4)}`;
-  return `${Number(iso.slice(8, 10))} ${MONTHS[month - 1]}`;
+  return `${Number(iso.slice(8, 10))} ${MONTHS[month - 1]}${withYear ? ` ${iso.slice(0, 4)}` : ''}`;
 }
 
 export type Change = { ratio: number; text: string; tone: 'good' | 'bad' | 'neutral' };

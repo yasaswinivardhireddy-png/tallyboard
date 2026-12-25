@@ -13,6 +13,11 @@ on:
         ".github/workflows/questions.yml",
       ]
   workflow_dispatch:
+    inputs:
+      held_out:
+        description: Also use the held-out set. Leave it off while the prompt is still being changed.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +28,7 @@ concurrency:
 
 jobs:
   evaluate:
-    name: Development set and held-out set (${{ matrix.model }})
+    name: Reading questions (${{ matrix.model }})
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     strategy:
@@ -47,5 +52,7 @@ jobs:
           ASK_BASE_URL: http://127.0.0.1:11434/v1
           ASK_MODEL: ${{ matrix.model }}
         run: |
-          node scripts/eval-ask.ts && cat reports/ask.md >> "$GITHUB_STEP_SUMMARY"
           node scripts/eval-ask.ts --development && cat reports/ask.md >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ github.event_name == 'push' || inputs.held_out }}" = "true" ]; then
+            node scripts/eval-ask.ts && cat reports/ask.md >> "$GITHUB_STEP_SUMMARY"
+          fi

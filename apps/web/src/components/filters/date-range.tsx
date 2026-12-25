@@ -9,10 +9,39 @@ import {
   toDay,
 } from '@tallyboard/core';
 import { useInfo } from '@tallyboard/core/react';
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select';
+
+type DateFieldProps = { label: string; value: string; min: string; max: string; onChange: (date: string) => void };
+
+/**
+ * Only passes on complete dates. While someone types the year 2026, the browser reports the years 2, 20 and 202 first,
+ * and none of those may change the page.
+ */
+function DateField({ label, value, min, max, onChange }: DateFieldProps) {
+  const id = useId();
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <div className="flex flex-col gap-1">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        id={id}
+        type="date"
+        min={min}
+        max={max}
+        value={draft ?? value}
+        onChange={({ target }) => {
+          const isComplete = target.value !== '' && target.validity.valid;
+          setDraft(isComplete ? null : target.value);
+          if (isComplete) onChange(target.value);
+        }}
+        onBlur={() => setDraft(null)}
+      />
+    </div>
+  );
+}
 
 type RangeProps = { value: DateRange; onChange: (range: DateRange) => void };
 
@@ -44,28 +73,14 @@ export function RangeSelect({ value, onChange }: RangeProps) {
       </div>
       {isCustom && info && (
         <>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor={`${id}-from`}>From</Label>
-            <Input
-              id={`${id}-from`}
-              type="date"
-              min={info.firstDate}
-              max={value.to}
-              value={value.from}
-              onChange={({ target }) => target.value && target.value <= value.to && onChange({ ...value, from: target.value })}
-            />
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor={`${id}-to`}>To</Label>
-            <Input
-              id={`${id}-to`}
-              type="date"
-              min={value.from}
-              max={info.lastDate}
-              value={value.to}
-              onChange={({ target }) => target.value && target.value >= value.from && onChange({ ...value, to: target.value })}
-            />
-          </div>
+          <DateField
+            label="From"
+            value={value.from}
+            min={info.firstDate}
+            max={value.to}
+            onChange={(from) => onChange({ ...value, from })}
+          />
+          <DateField label="To" value={value.to} min={value.from} max={info.lastDate} onChange={(to) => onChange({ ...value, to })} />
         </>
       )}
     </div>

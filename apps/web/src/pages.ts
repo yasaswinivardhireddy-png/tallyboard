@@ -23,5 +23,5 @@ export const SpeedPage = lazy(loaders.speed);
 export function preloadPage(path: string): void {
   const name = path.split('/')[1] as keyof typeof loaders;
   // The browser keeps the file. A failed download is reported when the page is opened.
-  loaders[name]?.().catch(() => {});
+  if (Object.hasOwn(loaders, name)) loaders[name]().catch(() => {});
 }

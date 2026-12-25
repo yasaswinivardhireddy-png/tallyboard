@@ -52,7 +52,7 @@ export function FilterBar({ filters, onChange }: Props) {
           {filters.map((filter) => (
             <li key={filter.dimension}>
               <Button variant="secondary" onClick={() => onChange(filters.filter((f) => f !== filter))}>
-                <span className="sr-only">Remove filter: </span>
+                <span className="sr-only">Remove filter:</span>{' '}
                 <span className="text-muted-foreground">{dimension(filter.dimension).label}</span> {describeFilter(filter)}
                 <XIcon />
               </Button>

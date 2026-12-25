@@ -1,5 +1,5 @@
 import { type Dashboard, type DateRange, type QuerySpec, scopedQuery, type Widget } from '@tallyboard/core';
-import { useDashboard } from '@tallyboard/core/react';
+import { useDashboard, usePersonKey } from '@tallyboard/core/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
@@ -81,11 +81,12 @@ function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 export default function DashboardScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: dashboard, error, refetch } = useDashboard(id);
+  const personKey = usePersonKey();
   return (
     <>
       <Stack.Screen options={{ title: dashboard?.name ?? '' }} />
       {dashboard ? (
-        <DashboardView key={dashboard.id} dashboard={dashboard} />
+        <DashboardView key={`${personKey}-${dashboard.id}`} dashboard={dashboard} />
       ) : error ? (
         <View style={layout.content}>
           <Problem error={error} onRetry={() => void refetch()} />

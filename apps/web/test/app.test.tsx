@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { renderApp } from './render-app';
 
@@ -61,6 +61,55 @@ describe('a dashboard', () => {
     expect(await screen.findByRole('region', { name: 'Return rate by week' })).toBeInTheDocument();
   });
 
+  it('takes back only the change that failed when another one is waiting', async () => {
+    let answer = () => {};
+    const bothShown = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let saves = 0;
+    const { user } = renderApp('/dashboards/returns', {
+      fail: async (method) => {
+        if (method !== 'PUT' || ++saves > 1) return false;
+        await bothShown;
+        return true;
+      },
+    });
+    for (const name of ['Return rate by week', 'Return rate by department']) {
+      await user.click(await screen.findByRole('button', { name: `Options for "${name}"` }));
+      await user.click(await screen.findByRole('menuitem', { name: 'Remove' }));
+    }
+    const titles = () => screen.getAllByRole('heading', { level: 2 }).map((heading) => heading.textContent);
+    expect(titles()).toEqual(['Stores with the most returns']);
+    answer();
+    expect(await screen.findByText(/Your change was not saved. The disk is full./)).toBeInTheDocument();
+    await waitFor(() => expect(titles()).toEqual(['Return rate by week', 'Stores with the most returns']));
+  });
+
+  it('opens a chart in Explore as it is on screen, with the filters of the dashboard', async () => {
+    const { user, address } = renderApp('/dashboards/overview?state=Texas&range=last_month');
+    await user.click(await screen.findByRole('button', { name: 'Options for "Net sales by department"' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Open in Explore' }));
+    expect(address()).toContain('/explore?q=');
+    expect(address()).toContain('"range":"last_month"');
+    expect(address()).toContain('"values":["Texas"]');
+  });
+
+  it('says when there is nothing to compare with', async () => {
+    renderApp('/dashboards/overview');
+    const sales = await screen.findByRole('figure', { name: 'Net sales' });
+    expect(within(sales).getByText('No data for the year before')).toBeInTheDocument();
+  });
+
+  it('gives the focus back to the menu button when a dialog from the menu closes', async () => {
+    const { user } = renderApp('/dashboards/returns');
+    const options = await screen.findByRole('button', { name: 'Options for "Return rate by week"' });
+    await user.click(options);
+    await user.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+    expect(await screen.findByRole('dialog', { name: 'Rename chart' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(options).toHaveFocus());
+  });
+
   it('asks for a name and moves the focus to the field', async () => {
     const { user } = renderApp('/dashboards/returns');
     await user.click(await screen.findByRole('button', { name: 'Rename' }));
@@ -117,6 +166,31 @@ describe('explore', () => {
     for (const name of ['Units sold', 'Orders', 'Returns']) await user.click(screen.getByRole('checkbox', { name }));
     expect(screen.getByRole('checkbox', { name: 'Net sales' })).toBeEnabled();
     expect(screen.getByRole('checkbox', { name: 'Margin rate' })).toBeDisabled();
+  });
+
+  it('waits for a complete date before it changes anything', async () => {
+    const { user, address } = renderApp('/explore');
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Dates' }), 'Choose dates…');
+    const from = await screen.findByLabelText('From');
+    const before = address();
+    // This is what a browser reports while someone types the year 2026.
+    for (const value of ['0002-10-01', '0020-10-01', '0202-10-01']) {
+      fireEvent.change(from, { target: { value } });
+      expect(from).toHaveValue(value);
+      expect(address()).toBe(before);
+    }
+    fireEvent.change(from, { target: { value: '2026-10-01' } });
+    expect(address()).toContain('"from":"2026-10-01"');
+  });
+
+  it('shows a long table in steps', async () => {
+    const spec = { measures: ['sales'], dimensions: ['store'], grain: 'day', range: 'last_7_days', filters: [] };
+    const { container, user } = renderApp(`/explore?q=${encodeURIComponent(JSON.stringify(spec))}`);
+    await user.click(await screen.findByRole('radio', { name: 'Table' }));
+    await user.click(await screen.findByRole('button', { name: 'Show 200 more of 420 rows' }));
+    await user.click(await screen.findByRole('button', { name: 'Show 20 more of 420 rows' }));
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(420);
+    expect(screen.queryByRole('button', { name: /more of 420 rows/ })).not.toBeInTheDocument();
   });
 
   it('saves a chart to a dashboard', async () => {

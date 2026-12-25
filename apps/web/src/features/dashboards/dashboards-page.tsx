@@ -11,6 +11,8 @@ import { usePageTitle } from '@/hooks/use-page-title';
 import { preloadPage } from '@/pages';
 
 const loadDialog = () => import('@/components/form-dialog');
+// Only gets a head start. If it fails, the click tries again and reports the problem.
+const preloadDialog = () => void loadDialog().catch(() => {});
 const FormDialog = lazy(async () => ({ default: (await loadDialog()).FormDialog }));
 
 function DashboardLink({ dashboard }: { dashboard: DashboardSummary }) {
@@ -42,18 +44,22 @@ export function DashboardsPage() {
   const create = useCreateDashboard();
   const navigate = useNavigate();
   const [isCreating, setIsCreating] = useState(false);
+  const openDialog = () => {
+    create.reset();
+    setIsCreating(true);
+  };
 
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold tracking-tight">Dashboards</h1>
-        <Button size="lg" onClick={() => setIsCreating(true)} onPointerEnter={() => void loadDialog()} onFocus={() => void loadDialog()}>
+        <Button size="lg" onClick={openDialog} onPointerEnter={preloadDialog} onFocus={preloadDialog}>
           <PlusIcon />
           New dashboard
         </Button>
       </div>
       <div className="mt-5">
-        {error ? (
+        {error && !dashboards ? (
           <ErrorMessage error={error} onRetry={() => void refetch()} />
         ) : (
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy={!dashboards}>

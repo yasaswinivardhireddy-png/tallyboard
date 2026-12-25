@@ -20,7 +20,8 @@ export const dateRangeSchema = z.union([
 export const filterSchema = z
   .strictObject({
     dimension: z.enum(DIMENSION_IDS),
-    values: z.array(z.string()).check(z.minLength(1), z.maxLength(60)),
+    // An empty list keeps nothing. It happens when a dashboard and one of its charts filter by different values.
+    values: z.array(z.string()).check(z.maxLength(60)),
   })
   .check(
     z.refine((filter) => filter.values.every((v) => dimension(filter.dimension).values.includes(v)), 'Unknown value for this dimension.'),

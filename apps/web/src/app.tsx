@@ -1,3 +1,4 @@
+import { usePersonKey } from '@tallyboard/core/react';
 import { Suspense } from 'react';
 import { Link, Route, Routes, useLocation } from 'react-router';
 import { ErrorBoundary } from '@/components/error-boundary';
@@ -22,9 +23,11 @@ function NotFound() {
 
 export function App() {
   const { pathname } = useLocation();
+  const personKey = usePersonKey();
   return (
     <Shell>
-      <ErrorBoundary resetKey={pathname}>
+      {/* Another person gets a fresh page. Without the key, old numbers could stay on screen while the new ones load. */}
+      <ErrorBoundary key={personKey} resetKey={pathname}>
         <Suspense fallback={<Loading label="Loading the page" />}>
           <Routes>
             <Route index element={<DashboardsPage />} />

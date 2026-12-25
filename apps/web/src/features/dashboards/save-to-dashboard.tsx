@@ -30,6 +30,13 @@ export function SaveToDashboard({ spec, chart, title }: Props) {
   const toast = useToast();
   const id = useId();
 
+  const open = () => {
+    // An error from the last attempt says nothing about this one.
+    change.reset();
+    create.reset();
+    setIsOpen(true);
+  };
+
   const save = (name: string, dashboardName: string) => {
     const widget: Widget = { id: crypto.randomUUID(), title: name, chart, size: size ?? defaultSize(chart), query: spec };
     const done = (dashboardId: string) => {
@@ -41,7 +48,7 @@ export function SaveToDashboard({ spec, chart, title }: Props) {
     };
     if (target === NEW) {
       create.mutate(
-        { name: dashboardName, description: '', range: spec.range, widgets: [widget] },
+        { name: dashboardName, description: '', range: spec.range, ...(spec.compare && { compare: spec.compare }), widgets: [widget] },
         { onSuccess: (created) => done(created.id) },
       );
     } else {
@@ -51,7 +58,7 @@ export function SaveToDashboard({ spec, chart, title }: Props) {
 
   return (
     <>
-      <Button onClick={() => setIsOpen(true)}>
+      <Button onClick={open}>
         <BookmarkPlusIcon />
         Save to a dashboard
       </Button>

@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ApiError, createApi, type Transport } from '../src/api.ts';
 import { ground, interpret, jaroWinkler } from '../src/ask/index.ts';
-import { type Draft, draftJsonSchema } from '../src/ask/language-model.ts';
+import { askLanguageModel, type Draft, draftJsonSchema, EXAMPLES } from '../src/ask/language-model.ts';
 import { canonicalSpec } from '../src/canonical.ts';
 import { chartsFor, toGrid, toSeries } from '../src/charts.ts';
 import { describeFilter, describeResult, describeSpec } from '../src/describe.ts';
@@ -42,6 +42,19 @@ describe('query specs', () => {
 
   it('drops a filter that keeps everything', () => {
     expect(canonicalSpec({ ...base, filters: [{ dimension: 'channel', values: ['Delivery', 'Pickup', 'In store'] }] }).filters).toEqual([]);
+  });
+
+  it('keeps nothing when two filters have no value in common', () => {
+    const { filters } = canonicalSpec({
+      ...base,
+      filters: [
+        { dimension: 'state', values: ['Texas'] },
+        { dimension: 'state', values: ['Ohio'] },
+      ],
+    });
+    expect(filters).toEqual([{ dimension: 'state', values: [] }]);
+    expect(querySpecSchema.safeParse({ ...base, filters }).success).toBe(true);
+    expect(runQuery(data, { ...base, filters }).rows).toEqual([]);
   });
 
   it.each([
@@ -94,6 +107,28 @@ describe('questions in plain English', () => {
     ]);
   });
 
+  it.each([
+    ['sales from December to January', { from: '2025-12-01', to: '2026-01-31' }],
+    ['sales since December', { from: '2025-12-01', to: '2026-11-30' }],
+    ['sales from 2026-03-31 to 2026-03-01', { from: '2026-03-01', to: '2026-03-31' }],
+    ['sales from 2026-02-30 to 2026-03-10', 'last_90_days'],
+    ['sales in May 9999', { from: '2026-05-01', to: '2026-05-31' }],
+  ])('reads the dates in "%s"', (question, range) => {
+    expect(interpret(question, TODAY).spec?.range).toEqual(range);
+  });
+
+  it('understands "sell" as sales, but only in a question about the business', () => {
+    expect(interpret('How much did we sell in October?', TODAY).spec).toMatchObject({ measures: ['sales'], dimensions: [] });
+    expect(interpret('Who sold the Mona Lisa?', TODAY).spec).toBeNull();
+  });
+
+  it.each(['Which 3 stores have the most returns?', '3 stores with the most returns', 'the 3 stores that had the most returns'])(
+    'finds the number in "%s"',
+    (question) => {
+      expect(interpret(question, TODAY).spec).toMatchObject({ measures: ['returns'], dimensions: ['store'], limit: 3 });
+    },
+  );
+
   it('scores similar words like the published examples', () => {
     expect(jaroWinkler('martha', 'marhta')).toBeCloseTo(0.961, 3);
     expect(jaroWinkler('dwayne', 'duane')).toBeCloseTo(0.84, 2);
@@ -118,7 +153,10 @@ describe('replies of a language model', () => {
   };
 
   it('fixes the spelling of a value and moves it to the right dimension', () => {
-    const { spec, notes } = ground({ ...draft, filters: [{ dimension: 'state', values: ['Californa', 'Houston'], exclude: false }] });
+    const { spec, notes } = ground(
+      { ...draft, filters: [{ dimension: 'state', values: ['Californa', 'Houston'], exclude: false }] },
+      TODAY,
+    );
     expect(notes).toEqual(['Read "Californa" as California.']);
     expect(spec?.filters).toEqual([
       { dimension: 'state', values: ['California'] },
@@ -126,16 +164,68 @@ describe('replies of a language model', () => {
     ]);
   });
 
+  it('drops a split that has only one value left', () => {
+    const texas = { dimension: 'state' as const, values: ['Texas'], exclude: false };
+    expect(ground({ ...draft, filters: [texas] }, TODAY).spec?.dimensions).toEqual([]);
+    const both = { ...texas, values: ['Texas', 'Ohio'] };
+    expect(ground({ ...draft, filters: [both] }, TODAY).spec?.dimensions).toEqual(['state']);
+  });
+
+  it('joins two filters for the same dimension, which would cancel each other out', () => {
+    const { spec } = ground(
+      {
+        ...draft,
+        filters: [
+          { dimension: 'state', values: ['Texas'], exclude: false },
+          { dimension: 'state', values: ['Ohio'], exclude: false },
+        ],
+      },
+      TODAY,
+    );
+    expect(spec?.filters).toEqual([{ dimension: 'state', values: expect.arrayContaining(['Texas', 'Ohio']) }]);
+  });
+
   it('reports a value that does not exist and never passes it on', () => {
-    const { spec, notes } = ground({ ...draft, filters: [{ dimension: 'state', values: ['Narnia'], exclude: false }] });
+    const { spec, notes } = ground({ ...draft, filters: [{ dimension: 'state', values: ['Narnia'], exclude: false }] }, TODAY);
     expect(spec?.filters).toEqual([]);
     expect(notes).toEqual(['There is no state called "Narnia", so it was ignored.']);
   });
 
   it('ranks returns the right way round for "worst"', () => {
-    expect(ground({ ...draft, measures: ['returns'], order: 'worst', limit: 3 }).spec).toMatchObject({ limit: 3 });
-    expect(ground({ ...draft, measures: ['returns'], order: 'worst', limit: 3 }).spec?.sort).toBeUndefined();
-    expect(ground({ ...draft, order: 'worst', limit: 3 }).spec?.sort).toEqual({ by: 'sales', direction: 'asc' });
+    const returns = ground({ ...draft, measures: ['returns'], order: 'worst', limit: 3 }, TODAY).spec;
+    expect(returns).toMatchObject({ limit: 3 });
+    expect(returns?.sort).toBeUndefined();
+    expect(ground({ ...draft, order: 'worst', limit: 3 }, TODAY).spec?.sort).toEqual({ by: 'sales', direction: 'asc' });
+  });
+
+  it('shows the model only examples that are filled in correctly and are not used to measure it', () => {
+    const measured = new Set([...DEVELOPMENT, ...HELD_OUT].map(([question]) => question.toLowerCase()));
+    for (const [question, form] of EXAMPLES) {
+      expect(measured.has(question.toLowerCase()), question).toBe(false);
+      // The dates of the form have to be right by themselves, without the ones that code finds.
+      expect(ground(form, TODAY).spec, question).toEqual(interpret(question, TODAY).spec);
+    }
+  });
+
+  it('counts the days itself and does not trust the dates of the model', async () => {
+    const wrong = JSON.stringify({ ...draft, range: 'custom', from: '2026-11-01', to: '2026-11-20', grain: 'auto' });
+    const { spec } = await askLanguageModel('sales trend for the last 3 weeks', TODAY, async () => wrong, AbortSignal.timeout(1000));
+    expect(spec).toMatchObject({ range: { from: '2026-11-10', to: '2026-11-30' }, grain: 'day' });
+  });
+
+  it('is told which names a question has, with their spelling fixed', async () => {
+    let asked = '';
+    const { notes } = await askLanguageModel(
+      'Sales in Californa and Texas without toys',
+      TODAY,
+      async ({ question }) => {
+        asked = question;
+        return JSON.stringify(draft);
+      },
+      AbortSignal.timeout(1000),
+    );
+    expect(asked).toBe('Sales in Californa and Texas without toys\nNames in it: state: Texas, California; department: without Toys');
+    expect(notes).toEqual(['Read "californa" as California.']);
   });
 
   it('lists every allowed measure in the schema that the model has to follow', () => {
@@ -192,6 +282,14 @@ describe('the service', () => {
     expect((await good(analyst, ask)).body).toMatchObject({ source: 'model', spec: { measures: ['units'], range: 'all' } });
     const hostile = create(async () => '{"answerable":true,"measures":["passwords"]}');
     expect((await hostile(analyst, ask)).body).toMatchObject({ source: 'rules', spec: { measures: ['units'] } });
+  });
+
+  it('refuses a query that would give more rows than anyone can read', async () => {
+    const { status, body } = await create()(analyst, query({ ...base, dimensions: ['store', 'department'], grain: 'day', range: 'all' }));
+    expect(status).toBe(400);
+    expect(body).toEqual({
+      error: { code: 'too_large', message: 'This could give 36,600 rows. Use fewer splits, fewer dates or longer periods.' },
+    });
   });
 
   it('summarizes page speed by the 75th percentile', async () => {
@@ -268,6 +366,31 @@ describe('the API client', () => {
     expect(seen).toHaveLength(7);
   });
 
+  it('notices that another tab has changed the account, and saves nothing under the new name', async () => {
+    let account = analyst;
+    const saved: string[] = [];
+    const api = createApi(async (path, { method, headers }) => {
+      if (path === '/api/session') return Response.json({ user: account, users: [], csrfToken: `token of ${account.id}` });
+      if (headers['x-csrf-token'] !== `token of ${account.id}`) {
+        return Response.json({ error: { code: 'csrf', message: 'Your session has changed.' } }, { status: 403 });
+      }
+      if (method !== 'GET') saved.push(account.id);
+      return Response.json([]);
+    });
+    const people: string[] = [];
+    api.onSession(({ user }) => people.push(user.name));
+    await api.dashboards();
+    account = westManager;
+    await expect(api.deleteDashboard('overview')).rejects.toMatchObject({
+      code: 'account_changed',
+      message: 'This browser now uses the account of Luis Ortega.',
+    });
+    expect(saved).toEqual([]);
+    expect(people).toEqual(['Maya Chen', 'Luis Ortega']);
+    await api.deleteDashboard('overview');
+    expect(saved).toEqual(['luis']);
+  });
+
   it('gives up when a new session does not help', async () => {
     const api = createApi(async (path) =>
       path === '/api/session'
@@ -307,6 +430,12 @@ describe('charts', () => {
     expect(describeResult(spec, result)).not.toContain('30 Nov');
   });
 
+  it('adds the year to a date when there is more than one', () => {
+    const winter = createDataset('2025-12-22', '2026-01-11');
+    const spec: QuerySpec = { ...base, dimensions: [], grain: 'week', range: 'all' };
+    expect(toSeries(spec, runQuery(winter, spec)).points.map((p) => p.label)).toEqual(['22 Dec 2025', '29 Dec 2025', '5 Jan 2026']);
+  });
+
   it('draws the five largest of a long split', () => {
     const spec: QuerySpec = { ...base, dimensions: ['department'], grain: 'day' };
     const view = toSeries(spec, runQuery(data, spec));
@@ -324,7 +453,7 @@ describe('charts', () => {
   it('colours a grid within each row', () => {
     const spec: QuerySpec = { ...base, dimensions: ['department', 'weekday'] };
     const grid = toGrid(spec, runQuery(data, spec));
-    expect(grid.columns[0]).toBe('Monday');
+    expect(grid.columns[0]).toEqual({ key: 'Monday', label: 'Monday' });
     expect(grid.rows).toHaveLength(10);
     for (const row of grid.rows) {
       expect(Math.max(...row.cells.map((c) => c.strength))).toBe(1);
@@ -372,6 +501,11 @@ describe('words and numbers', () => {
       /^Net sales: \$[\d.]+M, (up|down) [\d.]+% on the period before\. Highest: In store, \$[\d.]+M\. Lowest: Delivery, \$[\d.]+M\.$/,
     );
     expect(describeResult(spec, { ...runQuery(data, spec), rows: [] })).toBe('No sales match these filters.');
+  });
+
+  it('does not call the last of a top three the lowest of all', () => {
+    const spec: QuerySpec = { ...base, dimensions: ['store'], limit: 3 };
+    expect(describeResult(spec, runQuery(data, spec))).toMatch(/Highest of these: .+ Lowest of these: /);
   });
 
   it('shortens a filter that leaves out one value', () => {

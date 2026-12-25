@@ -31,7 +31,8 @@ export function preloadFont(): Plugin {
 
 /**
  * GitHub Pages can't send headers, so the demo carries its policy in the page. It has no server that could create
- * a nonce, which is why inline styles are allowed there. Scripts are as strict as in the real app.
+ * a nonce, so inline styles are allowed there. Scripts still only come from the site itself, but Trusted Types are off,
+ * because the Web Worker that stands in for the server is started from an address.
  */
 export function demoPolicy(): Plugin {
   return {

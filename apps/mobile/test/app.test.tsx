@@ -2,7 +2,9 @@ import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen } from '@testing-library/react-native';
 import { renderRouter } from 'expo-router/testing-library';
 import { queryClient } from '@/lib/cache';
-import { currentUser, resetApi } from './fake-api';
+import { api, currentUser, resetApi } from './fake-api';
+
+const storage = jest.requireMock<{ removeItem: jest.Mock; setItem: jest.Mock }>('@react-native-async-storage/async-storage');
 
 jest.mock('@/lib/api', () => require('./fake-api'));
 
@@ -83,6 +85,15 @@ describe('a line chart', () => {
   });
 });
 
+it('names the lines of a chart that has several', async () => {
+  await open('/dashboards/online');
+  await fireEvent(screen.getByLabelText(/^Net sales by channel\./), 'layout', { nativeEvent: { layout: { width: 320, height: 170 } } });
+  for (const name of ['In store', 'Pickup', 'Delivery']) {
+    // The screen reader has the description of the chart, so the legend is only for the eye.
+    expect(screen.getAllByText(name, { includeHiddenElements: true }).length).toBeGreaterThan(screen.queryAllByText(name).length);
+  }
+});
+
 describe('ask', () => {
   const ask = async (question: string) => {
     await fireEvent.changeText(screen.getByLabelText('Your question'), question);
@@ -103,11 +114,23 @@ describe('ask', () => {
   });
 });
 
-it('switches the account', async () => {
-  await open('/account');
-  await press('radio', /^Luis Ortega/);
-  expect(screen.getByRole('radio', { name: /^Luis Ortega/ })).toBeChecked();
-  expect(currentUser().id).toBe('luis');
+describe('the account', () => {
+  it('can be switched, and nothing of the last person stays on the phone', async () => {
+    await open('/account');
+    storage.removeItem.mockClear();
+    await press('radio', /^Luis Ortega/);
+    expect(screen.getByRole('radio', { name: /^Luis Ortega/ })).toBeChecked();
+    expect(currentUser().id).toBe('luis');
+    expect(storage.removeItem).toHaveBeenCalledWith('tallyboard-cache');
+  });
+
+  it('stays the same when switching fails, and the screen says why', async () => {
+    await open('/account');
+    jest.spyOn(api, 'switchUser').mockRejectedValueOnce(new Error('The server could not be reached.'));
+    await press('radio', /^Luis Ortega/);
+    expect(screen.getByRole('radio', { name: /^Maya Chen/ })).toBeChecked();
+    expect(screen.getByText('The account was not changed. The server could not be reached.')).toBeTruthy();
+  });
 });
 
 describe('without a connection', () => {
@@ -121,7 +144,6 @@ describe('without a connection', () => {
   });
 
   it('never writes the session to storage', async () => {
-    const storage = jest.requireMock<{ setItem: jest.Mock }>('@react-native-async-storage/async-storage');
     await open('/account');
     await act(async () => jest.advanceTimersByTimeAsync(5000));
     const written = storage.setItem.mock.calls.map(([, text]) => String(text)).join('');

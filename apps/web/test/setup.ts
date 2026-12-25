@@ -1,8 +1,11 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
 
 afterEach(cleanup);
+
+// The first test of a file also loads the code of its page, which takes more than the usual second on a busy machine.
+configure({ asyncUtilTimeout: 5000 });
 
 /** jsdom has no layout, so the parts of the browser that report on it are stood in for here. */
 class VisibleAtOnce implements IntersectionObserver {

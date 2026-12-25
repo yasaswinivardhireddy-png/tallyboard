@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import * as fc from 'fast-check';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { fromDay, previousRange, RANGE_PRESETS, resolveRange, toDay } from '../src/dates.ts';
-import { createDataset, type Dataset, listRows, runQuery } from '../src/engine/index.ts';
+import { createDataset, type Dataset, listRows, type QueryResult, QueryTooLargeError, runQuery } from '../src/engine/index.ts';
 import {
   DIMENSION_IDS,
   DIMENSIONS,
@@ -110,9 +110,17 @@ const specs: fc.Arbitrary<QuerySpec> = fc.record(
 describe('the query engine against SQLite', () => {
   it('gives the same groups and the same numbers for 300 random queries', () => {
     let groups = 0;
+    let tooLarge = 0;
     fc.assert(
       fc.property(specs, (spec) => {
-        const result = runQuery(data, spec);
+        let result: QueryResult;
+        try {
+          result = runQuery(data, spec);
+        } catch (error) {
+          if (!(error instanceof QueryTooLargeError)) throw error;
+          tooLarge++;
+          return;
+        }
         const expected = runSql(spec, result.range.from, result.range.to);
         expect(result.rows.length).toBe(expected.size);
         for (const row of result.rows) {
@@ -130,6 +138,7 @@ describe('the query engine against SQLite', () => {
       { numRuns: 300, seed: 20261225 },
     );
     expect(groups).toBeGreaterThan(5000);
+    expect(tooLarge).toBeLessThan(15);
   }, 120_000);
 
   it('compares with the same query over the earlier dates', () => {
@@ -148,6 +157,58 @@ describe('the query engine against SQLite', () => {
       expect(row.previous?.[0]).toBeCloseTo(sql[0] as number, 6);
       expect(row.previous?.[1]).toBeCloseTo(sql[1] as number, 10);
     }
+  });
+});
+
+describe('comparisons', () => {
+  const daily: QuerySpec = {
+    measures: ['sales'],
+    dimensions: [],
+    grain: 'day',
+    range: { from: '2026-11-16', to: '2026-11-30' },
+    filters: [],
+    compare: 'previous_period',
+  };
+
+  it('puts a Monday next to a Monday, and still compares the totals with the 15 days before', () => {
+    const result = runQuery(data, daily);
+    const { compare: _, ...plain } = daily;
+    const threeWeeksBefore = runQuery(data, { ...plain, range: { from: '2026-10-26', to: '2026-11-09' } });
+    expect(result.rows.map((row) => row.previous)).toEqual(threeWeeksBefore.rows.map((row) => row.values));
+    expect(result.previousRange).toEqual({ from: '2026-11-01', to: '2026-11-15' });
+    expect(result.totals.previous).toEqual(runQuery(data, { ...plain, range: { from: '2026-11-01', to: '2026-11-15' } }).totals.values);
+  });
+
+  it.each([
+    ['are not in the data at all', { ...daily, compare: 'previous_year' }],
+    ['are only partly in the data', { ...daily, range: { from: '2026-10-20', to: '2026-11-30' } }],
+  ] as [string, QuerySpec][])('leaves out a comparison with dates that %s', (_, spec) => {
+    const result = runQuery(data, spec);
+    expect(result.previousRange).toBeUndefined();
+    expect(result.totals.previous).toBeUndefined();
+    expect(result.rows.every((row) => row.previous === undefined)).toBe(true);
+  });
+
+  it('draws no earlier days when moving them to the same weekday would leave the data', () => {
+    const result = runQuery(data, { ...daily, range: { from: '2026-11-01', to: '2026-11-30' } });
+    expect(result.previousRange).toEqual({ from: '2026-10-02', to: '2026-10-31' });
+    expect(result.rows.every((row) => row.previous === undefined)).toBe(true);
+  });
+});
+
+describe('limits', () => {
+  it('does no extra work for dates far outside the data', () => {
+    const spec: QuerySpec = { measures: ['sales'], dimensions: ['region'], grain: 'day', range: 'all', filters: [] };
+    const all = runQuery(data, spec);
+    const endless = runQuery(data, { ...spec, range: { from: '0100-01-01', to: '9999-12-31' } });
+    expect({ ...endless, elapsedMs: 0 }).toEqual({ ...all, elapsedMs: 0 });
+    expect(runQuery(data, { ...spec, range: { from: '0100-01-01', to: '0200-01-01' } }).rows).toEqual([]);
+  });
+
+  it('refuses a query with too many groups before it builds them', () => {
+    expect(() =>
+      runQuery(data, { measures: ['sales'], dimensions: ['store', 'department'], grain: 'day', range: 'all', filters: [] }),
+    ).toThrow(QueryTooLargeError);
   });
 });
 
@@ -175,8 +236,11 @@ describe('ranking', () => {
     expect(result.rows).toHaveLength(3 * new Set(result.rows.map((r) => r.time)).size);
   });
 
-  it('keeps weekdays in calendar order', () => {
-    expect(runQuery(data, { ...base, dimensions: ['weekday'] }).rows.map((r) => r.keys[0])).toEqual(DIMENSIONS.weekday.values);
+  it('keeps weekdays in calendar order, but ranks them for a "top 3"', () => {
+    const week = runQuery(data, { ...base, dimensions: ['weekday'] }).rows;
+    expect(week.map((r) => r.keys[0])).toEqual(DIMENSIONS.weekday.values);
+    const best = week.toSorted((a, b) => (b.values[0] as number) - (a.values[0] as number)).slice(0, 3);
+    expect(runQuery(data, { ...base, dimensions: ['weekday'], limit: 3 }).rows).toEqual(best);
   });
 });
 

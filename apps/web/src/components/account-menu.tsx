@@ -32,7 +32,10 @@ export default function AccountMenu() {
         <DropdownMenuRadioGroup
           value={session.user.id}
           onValueChange={(id) =>
-            switchUser.mutate(id, { onSuccess: ({ user }) => toast({ message: `You are now ${user.name}, ${user.role.toLowerCase()}.` }) })
+            switchUser.mutate(id, {
+              onSuccess: ({ user }) => toast({ message: `You are now ${user.name}, ${user.role.toLowerCase()}.` }),
+              onError: (error) => toast({ message: `The account was not changed. ${error.message}` }),
+            })
           }
         >
           {session.users.map((user) => (

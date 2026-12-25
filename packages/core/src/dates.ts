@@ -42,6 +42,17 @@ export function startOf(grain: Grain, day: Day): Day {
 }
 
 /**
+ * Moves an earlier range by whole weeks, so that a Monday is compared with a Monday. Shoppers come at the weekend, and
+ * two lines that are a day apart would show a rise and a fall every week.
+ */
+export function alignToWeekdays([from, to]: DayRange, before: DayRange): DayRange {
+  const days = from - before[0];
+  // A year is 52 weeks. Shorter distances are rounded up, so that the two ranges never overlap.
+  const shift = 7 * (days >= 360 ? Math.round(days / 7) : Math.ceil(days / 7));
+  return [from - shift, to - shift];
+}
+
+/**
  * Whether a period lies completely inside a range. The last week of a range often has one day of sales in it, which
  * looks like a collapse in a chart although nothing happened.
  */

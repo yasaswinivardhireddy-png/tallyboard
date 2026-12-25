@@ -8,7 +8,7 @@ import { StyleSheet } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AppText } from '@/components/ui';
 import { api } from '@/lib/api';
-import { persistOptions, queryClient, watchDevice } from '@/lib/cache';
+import { forgetStoredData, persistOptions, queryClient, watchDevice } from '@/lib/cache';
 import { useColors } from '@/lib/theme';
 
 function OfflineBanner() {
@@ -38,7 +38,7 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <PersistQueryClientProvider client={queryClient} persistOptions={persistOptions}>
-        <ApiProvider api={api}>
+        <ApiProvider api={api} onPersonChange={forgetStoredData}>
           <StatusBar style="auto" />
           <Stack
             screenOptions={{

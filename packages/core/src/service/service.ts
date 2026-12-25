@@ -4,7 +4,7 @@ import { askLanguageModel, type Complete } from '../ask/language-model.ts';
 import { canonicalFilters, canonicalSpec } from '../canonical.ts';
 import { fromDay } from '../dates.ts';
 import type { Dataset } from '../engine/dataset.ts';
-import { runQuery } from '../engine/query.ts';
+import { QueryTooLargeError, runQuery } from '../engine/query.ts';
 import { listRows } from '../engine/rows.ts';
 import { BASE_MEASURES } from '../model.ts';
 import { type Dashboard, dashboardInputSchema, dateRangeSchema, type Filter, filterSchema, querySpecSchema } from '../spec.ts';
@@ -66,15 +66,17 @@ export class ServiceError extends Error {
 /** Keeps dashboards in memory. The browser demo and the tests use it. */
 export function memoryStore(): DashboardStore {
   const owners = new Map<string, Map<string, Dashboard>>();
+  const known = new Set<string>();
   const of = (owner: string) => {
-    const known = owners.get(owner) ?? new Map<string, Dashboard>();
-    owners.set(owner, known);
-    return known;
+    const theirs = owners.get(owner) ?? new Map<string, Dashboard>();
+    owners.set(owner, theirs);
+    return theirs;
   };
   return {
     list: (owner) => [...of(owner).values()],
     put: (owner, dashboard) => void of(owner).set(dashboard.id, structuredClone(dashboard)),
     delete: (owner, id) => void of(owner).delete(id),
+    isNewOwner: (owner) => !known.has(owner) && Boolean(known.add(owner)),
   };
 }
 
@@ -130,17 +132,13 @@ export function createService(options: ServiceOptions) {
   const now = options.now ?? (() => new Date());
   const newId = options.newId ?? (() => crypto.randomUUID());
   const vitals: Vital[] = [];
-  const seeded = new Set<string>();
   const version = `${dataset.rows}-${dataset.lastDay}`;
 
   const limitTo = (user: User, filters: readonly Filter[]) => canonicalFilters([...user.scope, ...filters]);
 
   function dashboardsOf(user: User): Dashboard[] {
-    if (!seeded.has(user.id)) {
-      seeded.add(user.id);
-      if (dashboards.list(user.id).length === 0) {
-        for (const seed of SEED_DASHBOARDS) dashboards.put(user.id, { ...seed, version: 1, updatedAt: now().toISOString() });
-      }
+    if (dashboards.isNewOwner(user.id)) {
+      for (const seed of SEED_DASHBOARDS) dashboards.put(user.id, { ...seed, version: 1, updatedAt: now().toISOString() });
     }
     return dashboards.list(user.id);
   }
@@ -164,7 +162,10 @@ export function createService(options: ServiceOptions) {
       return { status: 200, body: await askLanguageModel(question, dataset.lastDay, complete, AbortSignal.timeout(20_000)) };
     } catch {
       const answer = interpret(question, dataset.lastDay);
-      return { status: 200, body: { ...answer, notes: ['The language model did not answer, so rules were used.', ...answer.notes] } };
+      return {
+        status: 200,
+        body: { ...answer, notes: ['The language model gave no usable answer, so rules were used.', ...answer.notes] },
+      };
     }
   }
 
@@ -240,6 +241,7 @@ export function createService(options: ServiceOptions) {
     try {
       return await route(user, request);
     } catch (error) {
+      if (error instanceof QueryTooLargeError) return { status: 400, body: { error: { code: 'too_large', message: error.message } } };
       if (error instanceof ServiceError) return { status: error.status, body: { error: { code: error.code, message: error.message } } };
       console.error(error);
       return { status: 500, body: { error: { code: 'internal', message: 'Something went wrong. Please try again.' } } };

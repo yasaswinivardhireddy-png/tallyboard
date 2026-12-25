@@ -1,4 +1,5 @@
 import { DIMENSION_IDS, type DimensionId, dimension } from '../model.ts';
+import type { Filter } from '../spec.ts';
 import { editDistance, jaroWinkler } from './similarity.ts';
 
 export type Member = { dimension: DimensionId; values: string[] };
@@ -65,6 +66,17 @@ const NAMES = new Map<string, Member>([
 /** Longest first, so "New York" is found before "York". */
 export const MEMBER_NAMES = [...NAMES.keys()].sort((a, b) => b.length - a.length);
 export const memberNamed = (name: string) => NAMES.get(normalize(name));
+
+/** Named values are kept and values after "except" are left out. Each dimension gives at most one filter of each kind. */
+export function toFilters(
+  kept: ReadonlyMap<DimensionId, ReadonlySet<string>>,
+  removed: ReadonlyMap<DimensionId, ReadonlySet<string>>,
+): Filter[] {
+  return [
+    ...[...kept].map(([id, values]) => ({ dimension: id, values: [...values] })),
+    ...[...removed].map(([id, values]) => ({ dimension: id, values: dimension(id).values.filter((v) => !values.has(v)) })),
+  ];
+}
 
 /** Below this, unrelated words start to match: "return" and "retail" score 0.86. */
 const CLOSE_ENOUGH = 0.92;

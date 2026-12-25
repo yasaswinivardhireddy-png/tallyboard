@@ -1,5 +1,5 @@
 import { type Answer, chartsFor, describeFilter, describeRange, describeSpec } from '@tallyboard/core';
-import { useAsk } from '@tallyboard/core/react';
+import { useAsk, usePersonKey } from '@tallyboard/core/react';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { ChartCard } from '@/components/chart-card';
@@ -14,7 +14,12 @@ function reading({ spec }: Answer): string {
   return [describeSpec(spec), describeRange(spec.range), ...spec.filters.map(describeFilter)].join(' \u00b7 ');
 }
 
+/** The key clears the question of the last person when the account changes. */
 export default function AskScreen() {
+  return <Ask key={usePersonKey()} />;
+}
+
+function Ask() {
   const colors = useColors();
   const ask = useAsk();
   const [text, setText] = useState('');

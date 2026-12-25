@@ -1,13 +1,16 @@
 import { changeOf, dimension, formatDate, formatPeriod, formatValue, measure, type QueryResult, type QuerySpec } from '@tallyboard/core';
+import { useState } from 'react';
 import { ChangeText } from '@/components/charts/kpi';
+import { Button } from '@/components/ui/button';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 
-/** More rows than this are no help on a screen. The download has all of them. */
-const ROWS_SHOWN = 200;
+/** Drawing thousands of rows at once would make the page slow, so they come in steps. */
+const STEP = 200;
 
 export function ResultTable({ spec, result, label }: { spec: QuerySpec; result: QueryResult; label: string }) {
   const hasPrevious = result.rows.some((row) => row.previous);
-  const rows = result.rows.slice(0, ROWS_SHOWN);
+  const [shown, setShown] = useState(STEP);
+  const rows = result.rows.slice(0, shown);
   const isTotalOnly = !spec.grain && spec.dimensions.length === 0;
   return (
     <>
@@ -68,10 +71,10 @@ export function ResultTable({ spec, result, label }: { spec: QuerySpec; result: 
           </TableBody>
         </Table>
       </section>
-      {result.rows.length > ROWS_SHOWN && (
-        <p className="mt-2 text-sm text-muted-foreground">
-          The first {ROWS_SHOWN} of {result.rows.length.toLocaleString('en-US')} rows. The download has all of them.
-        </p>
+      {result.rows.length > shown && (
+        <Button variant="ghost" size="sm" className="mt-2" onClick={() => setShown(shown + STEP)}>
+          Show {Math.min(STEP, result.rows.length - shown)} more of {result.rows.length.toLocaleString('en-US')} rows
+        </Button>
       )}
     </>
   );

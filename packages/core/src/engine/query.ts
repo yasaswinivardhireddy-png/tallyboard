@@ -1,4 +1,4 @@
-import { type Day, type DayRange, fromDay, previousRange, resolveRange, startOf, weekdayOf } from '../dates.ts';
+import { alignToWeekdays, type Day, type DayRange, fromDay, previousRange, resolveRange, startOf, weekdayOf } from '../dates.ts';
 import { BASE_MEASURES, type BaseMeasure, type DimensionId, dimension, type Grain, type MeasureId, measure, STORES } from '../model.ts';
 import type { QuerySpec } from '../spec.ts';
 import type { Dataset } from './dataset.ts';
@@ -9,6 +9,7 @@ export type QueryResult = {
   rows: QueryRow[];
   totals: { values: Values; previous?: Values };
   range: { from: string; to: string };
+  /** Missing when no comparison was asked for, or when there is no data for the earlier dates. */
   previousRange?: { from: string; to: string };
   /** Number of groups before `limit` was applied. */
   groups: number;
@@ -43,6 +44,15 @@ export function dimensionCodes(ds: Dataset, id: DimensionId): number[] {
   return STORES.map((store) => values.indexOf(store[id]));
 }
 
+/** More than this can't be read in a chart or a table, and building it would keep everyone else waiting. */
+export const MAX_GROUPS = 25_000;
+
+export class QueryTooLargeError extends Error {
+  constructor(groups: number) {
+    super(`This could give ${groups.toLocaleString('en-US')} rows. Use fewer splits, fewer dates or longer periods.`);
+  }
+}
+
 function timeAxis(ds: Dataset, grain: Grain, [from, to]: DayRange): Omit<Axis, 'stride'> {
   const labels: string[] = [];
   const codes = new Int32Array(ds.rows / ds.rowsPerDay);
@@ -53,7 +63,7 @@ function timeAxis(ds: Dataset, grain: Grain, [from, to]: DayRange): Omit<Axis, '
       current = start;
       labels.push(fromDay(Math.max(start, from)));
     }
-    if (day >= ds.firstDay && day <= ds.lastDay) codes[day - ds.firstDay] = labels.length - 1;
+    codes[day - ds.firstDay] = labels.length - 1;
   }
   return { column: 'day', codes, labels };
 }
@@ -65,6 +75,7 @@ function timeAxis(ds: Dataset, grain: Grain, [from, to]: DayRange): Omit<Axis, '
  */
 function aggregate(ds: Dataset, axes: readonly Axis[], spec: QuerySpec, [from, to]: DayRange): Aggregate {
   const size = axes.reduce((product, axis) => product * axis.labels.length, 1);
+  if (size > MAX_GROUPS) throw new QueryTooLargeError(size);
   const cardinality: Record<Column, number> = { day: ds.rows / ds.rowsPerDay, store: STORES.length, department: 10, channel: 3 };
   const lookup = Object.fromEntries(Object.entries(cardinality).map(([c, n]) => [c, new Int32Array(n)])) as Record<Column, Int32Array>;
   for (const axis of axes) {
@@ -147,7 +158,10 @@ const byNumber = (a: number | null, b: number | null) => (a ?? Number.NEGATIVE_I
 
 export function runQuery(ds: Dataset, spec: QuerySpec): QueryResult {
   const started = performance.now();
-  const range = resolveRange(spec.range, ds.firstDay, ds.lastDay);
+  const asked = resolveRange(spec.range, ds.firstDay, ds.lastDay);
+  // Days without data can't add anything, so a range from the year 100 to 9999 costs no more than all dates.
+  const range: DayRange = [Math.max(asked[0], ds.firstDay), Math.min(asked[1], ds.lastDay)];
+  const isEmpty = range[0] > range[1];
   const categories = spec.dimensions.map((id) => ({
     column: COLUMN_OF[id],
     codes: dimensionCodes(ds, id),
@@ -157,9 +171,14 @@ export function runQuery(ds: Dataset, spec: QuerySpec): QueryResult {
   const axes = axesFor(range);
   const current = aggregate(ds, axes, spec, range);
 
-  const before = spec.compare && previousRange(spec.range, range, spec.compare);
-  const beforeAxes = before && axesFor(before);
-  const previous = before && beforeAxes && aggregate(ds, beforeAxes, spec, before);
+  const calendar = spec.compare && !isEmpty ? previousRange(spec.range, range, spec.compare) : undefined;
+  // Compared with dates that are only partly in the data, sales would seem to have exploded.
+  const before = calendar && calendar[0] >= ds.firstDay ? calendar : undefined;
+  const aligned = before && (spec.grain === 'day' || spec.grain === 'week') ? alignToWeekdays(range, before) : before;
+  const beforeAxes = aligned && aligned[0] >= ds.firstDay ? axesFor(aligned) : undefined;
+  const previous = aligned && beforeAxes && aggregate(ds, beforeAxes, spec, aligned);
+  // Totals always use the calendar, so a card and a chart of the same dates show the same change.
+  const totalsBefore = before === aligned ? previous : before && aggregate(ds, [], spec, before);
   const none: Values = spec.measures.map(() => null);
 
   let rows: QueryRow[] = [];
@@ -185,7 +204,7 @@ export function runQuery(ds: Dataset, spec: QuerySpec): QueryResult {
     const index = spec.measures.indexOf(by.by);
     const sign = by.direction === 'asc' ? 1 : -1;
     // A split by weekday reads best from Monday to Sunday, so it keeps its natural order unless a sort is asked for.
-    const natural = !spec.sort && spec.dimensions.includes('weekday');
+    const natural = !spec.sort && !spec.limit && spec.dimensions.includes('weekday');
     if (index >= 0 && !natural) rows.sort((a, b) => sign * byNumber(a.values[index]!, b.values[index]!));
     if (spec.limit) rows = rows.slice(0, spec.limit);
   } else if (spec.limit && spec.dimensions.length > 0) {
@@ -197,8 +216,8 @@ export function runQuery(ds: Dataset, spec: QuerySpec): QueryResult {
 
   return {
     rows,
-    totals: { values: totalsOf(current, spec.measures), ...(previous && { previous: totalsOf(previous, spec.measures) }) },
-    range: { from: fromDay(range[0]), to: fromDay(range[1]) },
+    totals: { values: totalsOf(current, spec.measures), ...(totalsBefore && { previous: totalsOf(totalsBefore, spec.measures) }) },
+    range: isEmpty ? { from: fromDay(asked[0]), to: fromDay(asked[1]) } : { from: fromDay(range[0]), to: fromDay(range[1]) },
     ...(before && { previousRange: { from: fromDay(before[0]), to: fromDay(before[1]) } }),
     groups,
     scanned: current.scanned + (previous ? previous.scanned : 0),

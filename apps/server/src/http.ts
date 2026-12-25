@@ -17,7 +17,12 @@ export type HttpOptions = {
   /** Set when the site is served over HTTPS. */
   secure?: boolean;
   requestsPerMinute?: number;
+  /** Per address. A language model may cost money for every question. */
   questionsPerMinute?: number;
+  /** Per address, so that nobody gets around the other limits by starting over. */
+  sessionsPerMinute?: number;
+  /** Set when a proxy in front of the server puts the address of the visitor at the end of X-Forwarded-For. */
+  isBehindProxy?: boolean;
 };
 
 /**
@@ -118,6 +123,11 @@ class HttpError extends Error {
   }
 }
 
+function tooMany(response: ServerResponse, message: string): HttpError {
+  response.setHeader('retry-after', '60');
+  return new HttpError(429, 'too_many_requests', message);
+}
+
 async function readBody(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let size = 0;
@@ -143,6 +153,18 @@ export async function createHttpServer(options: HttpOptions): Promise<Server> {
   const cookieName = secure ? '__Host-tallyboard' : 'tallyboard';
   const allowRequest = createLimiter(options.requestsPerMinute ?? 1200);
   const allowQuestion = createLimiter(options.questionsPerMinute ?? 30);
+  const allowSession = createLimiter(options.sessionsPerMinute ?? 60);
+
+  function addressOf(request: IncomingMessage): string {
+    // Only the last entry was written by our own proxy. A visitor can send any others.
+    const forwarded = options.isBehindProxy
+      ? String(request.headers['x-forwarded-for'] ?? '')
+          .split(',')
+          .at(-1)
+          ?.trim()
+      : '';
+    return forwarded || request.socket.remoteAddress || '';
+  }
 
   function sessionOf(request: IncomingMessage): [id: string, session: StoredSession] | undefined {
     const cookie = request.headers.cookie?.split('; ').find((part) => part.startsWith(`${cookieName}=`));
@@ -156,16 +178,17 @@ export async function createHttpServer(options: HttpOptions): Promise<Server> {
     return [id, session];
   }
 
-  function startSession(response: ServerResponse, user: User): StoredSession {
+  function startSession(request: IncomingMessage, response: ServerResponse, user: User): StoredSession {
+    if (!allowSession(addressOf(request))) throw tooMany(response, 'Too many new visits from this address. Wait a minute and try again.');
     // A map keeps its order, so this drops the oldest session when a crawler has opened too many.
     if (sessions.size >= MAX_SESSIONS) sessions.delete(sessions.keys().next().value as string);
     const id = token();
     const session = { user, csrfToken: token(), expires: Date.now() + SESSION_HOURS * 3_600_000 };
     sessions.set(id, session);
-    // Scripts can't read the cookie, and other sites can't make the browser send it.
+    // Scripts can't read the cookie. Other sites can only make the browser send it by linking here, and links only read.
     response.setHeader(
       'set-cookie',
-      `${cookieName}=${id}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${SESSION_HOURS * 3600}${secure ? '; Secure' : ''}`,
+      `${cookieName}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_HOURS * 3600}${secure ? '; Secure' : ''}`,
     );
     return session;
   }
@@ -206,24 +229,23 @@ export async function createHttpServer(options: HttpOptions): Promise<Server> {
   async function handleApi(request: IncomingMessage, response: ServerResponse, url: URL): Promise<void> {
     const method = request.method ?? 'GET';
     const known = sessionOf(request);
-    if (!allowRequest(known?.[0] ?? request.socket.remoteAddress ?? '')) {
-      response.setHeader('retry-after', '60');
-      throw new HttpError(429, 'too_many_requests', 'Too many requests. Wait a minute and try again.');
-    }
+    if (!allowRequest(known?.[0] ?? addressOf(request))) throw tooMany(response, 'Too many requests. Wait a minute and try again.');
     if (method === 'GET' && url.pathname === '/api/session') {
       // Demo accounts have no password. A real deployment would send people to single sign-on here.
-      return sendJson(request, response, 200, describe(known?.[1] ?? startSession(response, USERS[0] as User)));
+      return sendJson(request, response, 200, describe(known?.[1] ?? startSession(request, response, USERS[0] as User)));
     }
     if (!known) throw new HttpError(401, 'signed_out', 'Your session has ended. Reload the page.');
     const [id, session] = known;
 
     if (method !== 'GET') {
       const origin = request.headers.origin;
-      if (origin && new URL(origin).host !== request.headers.host)
+      // A sandboxed page sends the word "null".
+      if (origin && URL.parse(origin)?.host !== request.headers.host)
         throw new HttpError(403, 'wrong_origin', 'This request came from another site.');
-      if (!isSame(String(request.headers['x-csrf-token'] ?? ''), session.csrfToken)) {
-        throw new HttpError(403, 'csrf', 'Your session has changed. Reload the page and try again.');
-      }
+    }
+    // Reads are checked too. After the account was changed in one tab, the others must not go on under the old name.
+    if (!isSame(String(request.headers['x-csrf-token'] ?? ''), session.csrfToken)) {
+      throw new HttpError(403, 'csrf', 'Your session has changed. Reload the page and try again.');
     }
     const body = method === 'GET' || method === 'DELETE' ? undefined : await readBody(request);
 
@@ -232,10 +254,10 @@ export async function createHttpServer(options: HttpOptions): Promise<Server> {
       if (!user) throw new HttpError(400, 'unknown_user', 'There is no such account.');
       // A new identity gets a new session id, so an id that leaked earlier is worth nothing.
       sessions.delete(id);
-      return sendJson(request, response, 200, describe(startSession(response, user)));
+      return sendJson(request, response, 200, describe(startSession(request, response, user)));
     }
-    if (url.pathname === '/api/ask' && !allowQuestion(id)) {
-      throw new HttpError(429, 'too_many_questions', 'That is a lot of questions. Wait a minute and try again.');
+    if (url.pathname === '/api/ask' && !allowQuestion(addressOf(request))) {
+      throw tooMany(response, 'That is a lot of questions. Wait a minute and try again.');
     }
     const result = await service(session.user, {
       method,
@@ -253,7 +275,7 @@ export async function createHttpServer(options: HttpOptions): Promise<Server> {
    * script element is never executed, and `<` is escaped so that no text in it can close the element.
    */
   async function sendPage(request: IncomingMessage, response: ServerResponse, page: Asset): Promise<void> {
-    const session = sessionOf(request)?.[1] ?? startSession(response, USERS[0] as User);
+    const session = sessionOf(request)?.[1] ?? startSession(request, response, USERS[0] as User);
     const nonce = token();
     const json = JSON.stringify(describe(session)).replaceAll('<', '\\u003c');
     const head = `<meta name="csp-nonce" nonce="${nonce}"><script type="application/json" id="session">${json}</script>`;
@@ -300,7 +322,8 @@ export async function createHttpServer(options: HttpOptions): Promise<Server> {
     response.setHeader('permissions-policy', 'camera=(), microphone=(), geolocation=()');
     if (secure) response.setHeader('strict-transport-security', 'max-age=31536000');
     try {
-      const url = new URL(request.url ?? '/', 'http://localhost');
+      const url = URL.parse(request.url ?? '/', 'http://localhost');
+      if (!url) throw new HttpError(400, 'bad_address', 'This is not a valid address.');
       if (url.pathname === '/healthz') {
         response.end('ok');
       } else if (url.pathname.startsWith('/api/')) {

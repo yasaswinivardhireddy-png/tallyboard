@@ -16,8 +16,9 @@ const TYPES: Record<string, string> = {
 
 createServer((request, response) => {
   const path = decodeURIComponent(new URL(request.url ?? '/', 'http://localhost').pathname);
-  const file = path.startsWith(BASE) ? join(ROOT, normalize(path.slice(BASE.length) || 'index.html')) : '';
-  const isFound = file !== '' && existsSync(file) && extname(file) !== '';
+  const target = path.startsWith(BASE) ? join(ROOT, normalize(path.slice(BASE.length))) : '';
+  const file = extname(target) === '' ? join(target, 'index.html') : target;
+  const isFound = target !== '' && existsSync(file);
   response.statusCode = isFound ? 200 : 404;
   response.setHeader('content-type', isFound ? (TYPES[extname(file)] ?? 'application/octet-stream') : 'text/html; charset=utf-8');
   response.end(readFileSync(isFound ? file : join(ROOT, '404.html')));

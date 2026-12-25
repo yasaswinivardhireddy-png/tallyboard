@@ -17,7 +17,7 @@ export default function ExplorePage() {
   usePageTitle('Explore');
   const [spec, setSpec] = useSpec();
   const [chosen, setChosen] = useState<Chart>();
-  const { data } = useData(spec);
+  const { data, isPlaceholderData } = useData(spec);
   const options = chartsFor(spec);
   // A choice is kept while it still fits the query. Otherwise the best chart for the new query is shown.
   const chart = chosen && options.includes(chosen) ? chosen : options[0];
@@ -51,7 +51,8 @@ export default function ExplorePage() {
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="outline"
-                disabled={!data}
+                // Until the new numbers are here, the file would hold the last query under the name of this one.
+                disabled={!data || isPlaceholderData}
                 onClick={() => data && download(`${title}.csv`, resultToCsv(data.spec, data.result))}
               >
                 <DownloadIcon />

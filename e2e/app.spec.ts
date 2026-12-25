@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
-import { expect, type Page, test } from '@playwright/test';
+import { expect, type Page, type Request, test } from '@playwright/test';
 
 async function createDashboard(page: Page, name: string) {
   await page.goto('/explore');
@@ -74,6 +74,21 @@ test('two tabs can change the same dashboard without losing work', async ({ page
   await expect(page.getByRole('heading', { name: 'From the second tab' })).toBeVisible();
 });
 
+test('a tab notices that the account was changed in another one', async ({ page, context }) => {
+  await page.goto('/explore');
+  await expect(page.getByRole('figure')).toBeVisible();
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.getByRole('button', { name: /^Account: Maya Chen/ }).click();
+  await other.getByRole('menuitemradio', { name: /Luis Ortega/ }).click();
+  await expect(other.getByRole('button', { name: /^Account: Luis Ortega/ })).toBeVisible();
+
+  // The next request of the first tab shows that its session is over, so it starts again as the new person.
+  await page.getByRole('combobox', { name: 'Split by' }).selectOption({ label: 'State' });
+  await expect(page.getByRole('button', { name: /^Account: Luis Ortega/ })).toBeVisible();
+  await expect(page.getByRole('figure').getByRole('listitem')).toHaveCount(3);
+});
+
 test('a lost connection is explained and can be retried', async ({ page }) => {
   await page.goto('/explore');
   await expect(page.getByRole('figure')).toBeVisible();
@@ -83,6 +98,30 @@ test('a lost connection is explained and can be retried', async ({ page }) => {
   await page.unroute('**/api/query**');
   await page.getByRole('button', { name: 'Try again' }).click();
   await expect(page.getByRole('figure')).toBeVisible();
+});
+
+test('a lost connection keeps the rows on screen, and asks for more only when told to', async ({ page }) => {
+  await page.goto('/rows');
+  const table = page.getByRole('region', { name: 'Sales rows' });
+  await expect(table.locator('tbody tr[aria-rowindex]').first()).toBeVisible();
+  let attempts = 0;
+  await page.route('**/api/rows**', (route) => {
+    attempts++;
+    return route.abort();
+  });
+  const height = () => table.evaluate((element) => element.scrollHeight);
+  const before = await height();
+  await table.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+  await expect(page.getByRole('alert')).toContainText('The server could not be reached', { timeout: 15_000 });
+  await expect(table.locator('tbody tr[aria-rowindex]').first()).toBeVisible();
+  const made = attempts;
+  await page.waitForTimeout(1500);
+  expect(attempts).toBe(made);
+
+  await page.unroute('**/api/rows**');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await expect.poll(height).toBeGreaterThan(before);
+  await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
 test('100,000 rows scroll while only a few are in the page', async ({ page }) => {
@@ -120,12 +159,24 @@ test('the cache saves most of the requests of a normal visit', async ({ page, br
   /** What an analyst does in a few minutes: look, filter, go back, compare two dashboards, explore. */
   async function visit(start: string): Promise<number> {
     let requests = 0;
-    const count = (request: { url(): string }) => {
-      if (request.url().includes('/api/')) requests++;
+    const waiting = new Set<Request>();
+    const onRequest = (request: Request) => {
+      if (!request.url().includes('/api/')) return;
+      requests++;
+      waiting.add(request);
     };
-    page.on('request', count);
-    const settle = () => page.waitForLoadState('networkidle');
+    const onEnd = (request: Request) => void waiting.delete(request);
+    page.on('request', onRequest).on('requestfinished', onEnd).on('requestfailed', onEnd);
+    /** Someone who looks at a page waits for its numbers. Leaving earlier would cancel requests and repeat them later. */
+    const settle = () =>
+      expect(async () => {
+        expect(waiting.size).toBe(0);
+        await page.waitForTimeout(400);
+        expect(waiting.size).toBe(0);
+      }).toPass();
+    const chart = page.getByRole('figure').first();
     await page.goto(start);
+    await page.getByRole('link', { name: /^Trading overview/ }).waitFor();
     await settle();
     const open = async (name: string, heading: string) => {
       await page
@@ -133,12 +184,16 @@ test('the cache saves most of the requests of a normal visit', async ({ page, br
         .first()
         .click();
       await expect(page.getByRole('heading', { level: 1, name: heading })).toBeVisible();
+      await (name === 'Dashboards' ? page.getByRole('link', { name: /^Trading overview/ }) : chart).waitFor();
       await settle();
     };
     await open('Trading overview', 'Trading overview');
+    const chip = page.getByRole('button', { name: 'Remove filter: State Texas' });
     await page.getByRole('button', { name: /^Texas/ }).click();
+    await chip.waitFor();
     await settle();
     await page.getByRole('button', { name: /^Texas/ }).click();
+    await chip.waitFor({ state: 'detached' });
     await settle();
     await open('Dashboards', 'Dashboards');
     await open('Online growth', 'Online growth');
@@ -147,7 +202,7 @@ test('the cache saves most of the requests of a normal visit', async ({ page, br
     await open('Explore', 'Explore');
     await open('Dashboards', 'Dashboards');
     await open('Online growth', 'Online growth');
-    page.off('request', count);
+    page.off('request', onRequest).off('requestfinished', onEnd).off('requestfailed', onEnd);
     return requests;
   }
 

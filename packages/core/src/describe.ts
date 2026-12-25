@@ -1,7 +1,7 @@
-import { wholePeriods } from './charts.ts';
+import { periodName, wholePeriods } from './charts.ts';
 import { RANGE_LABELS } from './dates.ts';
 import type { QueryResult } from './engine/query.ts';
-import { changeOf, formatDate, formatPeriod, formatValue } from './format.ts';
+import { changeOf, formatDate, formatValue } from './format.ts';
 import { dimension, type Grain, measure } from './model.ts';
 import type { Filter, QuerySpec } from './spec.ts';
 
@@ -47,15 +47,21 @@ export function describeResult(spec: QuerySpec, result: QueryResult): string {
   const change = changeOf(total, result.totals.previous?.[0], measure(id));
   const against = spec.compare === 'previous_year' ? 'the year before' : 'the period before';
   sentences.push(`${label}: ${show(total)}${change ? `, ${change.text.toLowerCase()} on ${against}` : ''}.`);
+  if (spec.compare && !result.previousRange) sentences.push(`There is no data for ${against}.`);
 
   if (result.rows.length > 1) {
     const name = (row: QueryResult['rows'][number]) =>
-      [row.time && formatPeriod(row.time, spec.grain ?? 'day'), ...row.keys].filter(Boolean).join(', ');
+      [row.time && periodName(row.time, spec, result), ...row.keys].filter(Boolean).join(', ');
     const known = wholePeriods(spec, result).filter((row) => row.values[0] !== null);
     const highest = known.reduce((a, b) => ((b.values[0] as number) > (a.values[0] as number) ? b : a), known[0] as (typeof known)[number]);
     const lowest = known.reduce((a, b) => ((b.values[0] as number) < (a.values[0] as number) ? b : a), known[0] as (typeof known)[number]);
-    if (highest && lowest)
-      sentences.push(`Highest: ${name(highest)}, ${show(highest.values[0])}. Lowest: ${name(lowest)}, ${show(lowest.values[0])}.`);
+    // The last of a top five is not the lowest of all.
+    const among = spec.limit ? ' of these' : '';
+    if (highest && lowest) {
+      sentences.push(
+        `Highest${among}: ${name(highest)}, ${show(highest.values[0])}. Lowest${among}: ${name(lowest)}, ${show(lowest.values[0])}.`,
+      );
+    }
   }
   return sentences.join(' ');
 }

@@ -8,6 +8,8 @@ import { useColors } from '@/lib/theme';
 
 const HEIGHT = 170;
 const EDGE = 8;
+/** Lines differ in their pattern too, for people who can't tell the colours apart. */
+const DASHES = [undefined, '9 4', '2 4', '12 4 2 4', '5 3'];
 
 type Scale = { x: (index: number) => number; y: (value: number) => number };
 
@@ -49,7 +51,7 @@ export const LineChart = memo(function LineChart({ spec, result, description }: 
   const [selected, setSelected] = useState<number | null>(null);
   const last = useRef<number | null>(null);
   const view = useMemo(() => toSeries(spec, result), [spec, result]);
-  const { points, series, format } = view;
+  const { points, series, format, notes } = view;
   const scale = useMemo(
     () =>
       createScale(
@@ -83,7 +85,11 @@ export const LineChart = memo(function LineChart({ spec, result, description }: 
   if (!main) return null;
   const reading = (point: Point) =>
     `${point.label}: ${series.map((s) => (series.length > 1 ? `${s.name} ` : '') + formatValue(point.values[s.key], format, true)).join(', ')}`;
-  const palette = [colors.primary, colors.bad, colors.good, colors.muted, colors.text];
+  const lines = series.map((s, i) => ({
+    ...s,
+    color: s.isPrevious ? colors.muted : colors.lines[i % colors.lines.length],
+    dash: s.isPrevious ? '5 5' : DASHES[i % DASHES.length],
+  }));
 
   return (
     <View>
@@ -96,6 +102,18 @@ export const LineChart = memo(function LineChart({ spec, result, description }: 
       >
         {shown ? reading(shown) : 'Drag over the chart to read a value'}
       </AppText>
+      {lines.length > 1 && (
+        <View style={styles.legend} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+          {lines.map(({ key, name, color, dash }) => (
+            <View key={key} style={styles.legendItem}>
+              <Svg width={22} height={4}>
+                <Line x1={0} x2={22} y1={2} y2={2} stroke={color} strokeWidth={3} {...(dash && { strokeDasharray: dash })} />
+              </Svg>
+              <AppText kind="small">{name}</AppText>
+            </View>
+          ))}
+        </View>
+      )}
       <View
         accessible
         accessibilityRole="adjustable"
@@ -124,14 +142,14 @@ export const LineChart = memo(function LineChart({ spec, result, description }: 
                 strokeWidth={1}
               />
             ))}
-            {series.map((s, i) => (
+            {lines.map(({ key, color, dash, isPrevious }) => (
               <Path
-                key={s.key}
-                d={pathOf(points, s.key, scale)}
+                key={key}
+                d={pathOf(points, key, scale)}
                 fill="none"
-                stroke={s.isPrevious ? colors.muted : (palette[i % palette.length] as string)}
-                strokeWidth={s.isPrevious ? 1.5 : 2.5}
-                {...(s.isPrevious && { strokeDasharray: '5 5' })}
+                stroke={color}
+                strokeWidth={isPrevious ? 1.5 : 2.5}
+                {...(dash && { strokeDasharray: dash })}
               />
             ))}
             {shown && selected !== null && (
@@ -153,11 +171,18 @@ export const LineChart = memo(function LineChart({ spec, result, description }: 
           {points.at(-1)?.label}
         </AppText>
       </View>
+      {notes.map((note) => (
+        <AppText key={note} kind="small" tone="muted">
+          {note}
+        </AppText>
+      ))}
     </View>
   );
 });
 
 const styles = StyleSheet.create({
+  legend: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 14, rowGap: 2, marginBottom: 6 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   reading: { minHeight: 40 },
   plot: { height: HEIGHT },
   axis: { flexDirection: 'row', justifyContent: 'space-between' },
