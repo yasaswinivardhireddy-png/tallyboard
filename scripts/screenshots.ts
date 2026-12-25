@@ -22,8 +22,13 @@ async function open(
     reducedMotion: 'reduce',
   });
   const page = await context.newPage();
-  await page.goto(base + path);
-  await page.waitForLoadState('networkidle');
+  await page.goto(base + path, { waitUntil: 'networkidle' });
+  if (path !== '/ask') await page.getByRole('figure').first().waitFor();
+  // Charts further down load later, when someone scrolls to them.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll('[data-slot="skeleton"]')].every((element) => element.getBoundingClientRect().top >= innerHeight),
+  );
+  await page.waitForTimeout(500);
   return page;
 }
 

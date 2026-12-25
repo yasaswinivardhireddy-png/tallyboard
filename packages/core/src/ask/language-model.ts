@@ -3,7 +3,7 @@ import { canonicalFilters } from '../canonical.ts';
 import { type DateRange, type Day, fromDay, isIsoDate, RANGE_LABELS, RANGE_PRESETS } from '../dates.ts';
 import { DIMENSION_IDS, type DimensionId, dimension, GRAINS, MEASURE_IDS, measure } from '../model.ts';
 import { type QuerySpec, querySpecSchema } from '../spec.ts';
-import { type Answer, directionOf, grainOver, type Names, readParts } from './interpret.ts';
+import { type Answer, directionOf, grainOver, type Names, REFUSAL, readParts } from './interpret.ts';
 import { closestMember, memberNamed, toFilters } from './vocabulary.ts';
 
 /**
@@ -163,7 +163,7 @@ export function ground(draft: Draft, today: Day, asked?: DateRange): Answer {
   if (!draft.answerable) {
     return {
       spec: null,
-      notes: ['I can only answer questions about sales, units, orders, margin, returns and baskets.'],
+      notes: [REFUSAL],
       source: 'model',
     };
   }

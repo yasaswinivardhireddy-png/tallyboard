@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { ApiError, createApi, type Transport } from '../src/api.ts';
-import { ground, interpret, jaroWinkler } from '../src/ask/index.ts';
+import { ground, interpret, jaroWinkler, readWithRules } from '../src/ask/index.ts';
 import { askLanguageModel, type Draft, draftJsonSchema, EXAMPLES } from '../src/ask/language-model.ts';
 import { canonicalSpec } from '../src/canonical.ts';
 import { chartsFor, toGrid, toSeries } from '../src/charts.ts';
@@ -74,6 +74,10 @@ describe('questions in plain English', () => {
   it('reads nearly every question in the development set', () => {
     const wrong = DEVELOPMENT.filter((item) => mistakes(item, interpret(item[0], TODAY).spec).length > 0).map(([question]) => question);
     expect(wrong).toEqual(['What share of sales is margin in Fresh Produce last month?']);
+    // What the rules call certain is right. Everything else goes to the language model, when there is one.
+    const certain = DEVELOPMENT.filter(([question]) => readWithRules(question, TODAY).isCertain);
+    expect(certain.filter((item) => mistakes(item, interpret(item[0], TODAY).spec).length > 0)).toEqual([]);
+    expect(certain.length / DEVELOPMENT.length).toBeGreaterThan(0.75);
   });
 
   it('reads most of the questions that it was not written for', () => {
@@ -113,13 +117,52 @@ describe('questions in plain English', () => {
     ['sales from 2026-03-31 to 2026-03-01', { from: '2026-03-01', to: '2026-03-31' }],
     ['sales from 2026-02-30 to 2026-03-10', 'last_90_days'],
     ['sales in May 9999', { from: '2026-05-01', to: '2026-05-31' }],
+    ['sales last summer', { from: '2026-06-01', to: '2026-08-31' }],
+    ['sales in winter', { from: '2025-12-01', to: '2026-02-28' }],
+    ['sales in fall 2025', { from: '2025-09-01', to: '2025-11-30' }],
+    ['sales last november', { from: '2025-11-01', to: '2025-11-30' }],
+    ['black friday sales', { from: '2026-11-27', to: '2026-11-27' }],
+    ['sales on the black friday weekend 2025', { from: '2025-11-28', to: '2025-12-01' }],
+    ['toys at christmas', { from: '2025-12-01', to: '2025-12-25' }],
   ])('reads the dates in "%s"', (question, range) => {
     expect(interpret(question, TODAY).spec?.range).toEqual(range);
   });
 
-  it('understands "sell" as sales, but only in a question about the business', () => {
+  it('understands "sell" and "make" as sales, but only in a question about the business', () => {
     expect(interpret('How much did we sell in October?', TODAY).spec).toMatchObject({ measures: ['sales'], dimensions: [] });
+    expect(interpret('How much money did we make last month?', TODAY).spec).toMatchObject({ measures: ['sales'], range: 'last_month' });
     expect(interpret('Who sold the Mona Lisa?', TODAY).spec).toBeNull();
+    expect(interpret('Make me a sandwich', TODAY).spec).toBeNull();
+  });
+
+  it('puts two places side by side when they are compared', () => {
+    expect(interpret('Compare Texas and California', TODAY).spec).toMatchObject({ dimensions: ['state'] });
+    expect(interpret('Orders in Dallas vs Houston this month', TODAY).spec).toMatchObject({ dimensions: ['store'], measures: ['orders'] });
+    expect(interpret('Sales in Texas and California', TODAY).spec).toMatchObject({ dimensions: [] });
+    // Not a comparison with last week.
+    const week = interpret('Sales on weekends vs weekdays', TODAY).spec;
+    expect(week).toMatchObject({ dimensions: ['weekday'] });
+    expect(week?.compare).toBeUndefined();
+  });
+
+  it('shows change over time when a question is about a rise or a fall', () => {
+    expect(interpret('Why did sales drop in Texas in August?', TODAY).spec).toMatchObject({ grain: 'day', range: { from: '2026-08-01' } });
+    expect(interpret('Which day had the most orders last month?', TODAY).spec).toMatchObject({ grain: 'day', measures: ['orders'] });
+    expect(interpret('What was the busiest day in October?', TODAY).spec).toMatchObject({ grain: 'day', measures: ['orders'] });
+    expect(interpret('Busiest day of the week', TODAY).spec).toMatchObject({ dimensions: ['weekday'], measures: ['orders'] });
+  });
+
+  it('says that it does not know products or the future', () => {
+    const garden = interpret('garden products sales', TODAY);
+    expect(garden.spec).toMatchObject({ dimensions: [], filters: [{ dimension: 'department', values: ['Home & Garden'] }] });
+    const top = interpret('Top 5 products by sales', TODAY);
+    expect(top.spec).toMatchObject({ dimensions: ['department'], limit: 5 });
+    expect(top.notes[0]).toBe('There is no data for single products, so this shows departments.');
+    expect(interpret('Sales forecast for next month', TODAY)).toEqual({
+      spec: null,
+      notes: ['The data only has the past. It says nothing about the future.'],
+      source: 'rules',
+    });
   });
 
   it.each(['Which 3 stores have the most returns?', '3 stores with the most returns', 'the 3 stores that had the most returns'])(
@@ -273,13 +316,14 @@ describe('the service', () => {
     expect([mine.length, theirs.length]).toEqual([2, 3]);
   });
 
-  it('uses the language model when there is one, and rules when it fails', async () => {
+  it('asks the language model only what the rules do not understand, and uses rules when it fails', async () => {
     const good = create(
       async () =>
         '```json\n{"answerable":true,"measures":["units"],"dimensions":[],"grain":"none","range":"all","from":"","to":"","filters":[],"compare":"none","order":"none","limit":0}\n```',
     );
-    const ask = { method: 'POST', path: '/api/ask', search: '', body: { question: 'units sold' } };
+    const ask = { method: 'POST', path: '/api/ask', search: '', body: { question: 'units flogged' } };
     expect((await good(analyst, ask)).body).toMatchObject({ source: 'model', spec: { measures: ['units'], range: 'all' } });
+    expect((await good(analyst, { ...ask, body: { question: 'units sold' } })).body).toMatchObject({ source: 'rules' });
     const hostile = create(async () => '{"answerable":true,"measures":["passwords"]}');
     expect((await hostile(analyst, ask)).body).toMatchObject({ source: 'rules', spec: { measures: ['units'] } });
   });
@@ -289,6 +333,18 @@ describe('the service', () => {
     expect(status).toBe(400);
     expect(body).toEqual({
       error: { code: 'too_large', message: 'This could give 36,600 rows. Use fewer splits, fewer dates or longer periods.' },
+    });
+  });
+
+  it('refuses a question when neither the rules nor the model found anything in it', async () => {
+    const eager = create(
+      async () =>
+        '{"answerable":true,"measures":["sales"],"dimensions":[],"filters":[],"grain":"none","range":"last_90_days","from":"","to":"","compare":"none","order":"none","limit":0}',
+    );
+    const { body } = await eager(analyst, { method: 'POST', path: '/api/ask', search: '', body: { question: 'Tell me a joke' } });
+    expect(body).toMatchObject({
+      spec: null,
+      notes: ['I can only answer questions about sales, units, orders, margin, returns and baskets.'],
     });
   });
 

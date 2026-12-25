@@ -1,6 +1,6 @@
 import * as z from 'zod/mini';
-import { interpret } from '../ask/interpret.ts';
-import { askLanguageModel, type Complete } from '../ask/language-model.ts';
+import { answerQuestion } from '../ask/answer.ts';
+import type { Complete } from '../ask/language-model.ts';
 import { canonicalFilters, canonicalSpec } from '../canonical.ts';
 import { fromDay } from '../dates.ts';
 import type { Dataset } from '../engine/dataset.ts';
@@ -156,19 +156,6 @@ export function createService(options: ServiceOptions) {
     return { status: 200, body: answer(), etag };
   }
 
-  async function ask(question: string): Promise<ServiceResponse> {
-    if (!complete) return { status: 200, body: interpret(question, dataset.lastDay) };
-    try {
-      return { status: 200, body: await askLanguageModel(question, dataset.lastDay, complete, AbortSignal.timeout(20_000)) };
-    } catch {
-      const answer = interpret(question, dataset.lastDay);
-      return {
-        status: 200,
-        body: { ...answer, notes: ['The language model gave no usable answer, so rules were used.', ...answer.notes] },
-      };
-    }
-  }
-
   async function route(user: User, request: ServiceRequest): Promise<ServiceResponse> {
     const search = new URLSearchParams(request.search);
     const [resource, id = '', ...rest] = request.path.replace(/^\/api\//, '').split('/');
@@ -224,8 +211,10 @@ export function createService(options: ServiceOptions) {
       case 'DELETE dashboards/:id':
         dashboards.delete(user.id, dashboardOf(user, id).id);
         return { status: 204, body: null };
-      case 'POST ask':
-        return ask(parse(askSchema, request.body).question);
+      case 'POST ask': {
+        const { question } = parse(askSchema, request.body);
+        return { status: 200, body: await answerQuestion(question, dataset.lastDay, complete, AbortSignal.timeout(20_000)) };
+      }
       case 'GET vitals':
         return { status: 200, body: summarizeVitals(vitals) };
       case 'POST vitals':

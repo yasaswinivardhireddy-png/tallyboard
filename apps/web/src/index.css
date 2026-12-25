@@ -168,7 +168,8 @@ body[data-scroll-locked] {
   ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    /* Not a very short duration: in WebKit, a colour could then keep its old value after the theme had changed. */
+    transition: none !important;
     scroll-behavior: auto !important;
   }
 }

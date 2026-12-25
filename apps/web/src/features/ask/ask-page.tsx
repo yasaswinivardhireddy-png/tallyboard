@@ -24,8 +24,8 @@ import { specLink } from '@/lib/url-state';
 const EXAMPLES = [
   'Top 5 stores by revenue last quarter',
   'How did online sales in California change over the last 6 months?',
-  'Return rate for clothing by month in 2026',
-  'Compare margin by region with last year for Q3',
+  'Why did sales drop in Texas in August?',
+  'Black Friday sales by department compared to last year',
 ];
 
 const GRAINS = { day: 'day', week: 'week', month: 'month', quarter: 'quarter' };
@@ -112,8 +112,8 @@ export default function AskPage() {
     <div className="mx-auto max-w-4xl">
       <h1 className="text-2xl font-semibold tracking-tight">Ask a question</h1>
       <p className="mt-1 text-muted-foreground">
-        {info?.askSource === 'model' ? 'A language model fills in a query form.' : 'Rules turn your words into a query form.'} You always
-        see how the question was read, and you can change it.
+        Rules turn your words into a query form{info?.askSource === 'model' && ', and a language model helps when they are not enough'}. You
+        always see how the question was read, and you can change it.
       </p>
       <form onSubmit={submit} className="mt-5 flex gap-2">
         <Input

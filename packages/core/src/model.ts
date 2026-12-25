@@ -70,7 +70,7 @@ export const MEASURES = {
     format: 'percent',
     of: { numerator: 'margin', denominator: 'sales' },
     goodWhen: 'up',
-    synonyms: ['margin rate', 'margin percentage', 'margin percent', 'profit rate', 'profitability', 'margin %'],
+    synonyms: ['margin rate', 'margin percentage', 'margin percent', 'profit rate', 'profitability', 'profit margin', 'margin %'],
   },
   return_rate: {
     label: 'Return rate',
@@ -78,7 +78,7 @@ export const MEASURES = {
     format: 'percent',
     of: { numerator: 'returns', denominator: 'sales' },
     goodWhen: 'down',
-    synonyms: ['return rate', 'refund rate', 'returns rate', 'return percentage'],
+    synonyms: ['return rate', 'refund rate', 'returns rate', 'return percentage', 'share of returns'],
   },
   basket: {
     label: 'Average basket',

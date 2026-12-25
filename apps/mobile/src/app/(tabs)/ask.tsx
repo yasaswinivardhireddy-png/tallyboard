@@ -6,7 +6,7 @@ import { ChartCard } from '@/components/chart-card';
 import { AppText, Button, Problem } from '@/components/ui';
 import { layout, useColors } from '@/lib/theme';
 
-const EXAMPLES = ['Top 5 stores by revenue last quarter', 'Weekly returns in Texas since June', 'Average basket by channel'];
+const EXAMPLES = ['Top 5 stores by revenue last quarter', 'Why did sales drop in Texas in August?', 'Black Friday sales by department'];
 
 /** Says how the question was read, so a wrong reading is noticed before the number is used. */
 function reading({ spec }: Answer): string {

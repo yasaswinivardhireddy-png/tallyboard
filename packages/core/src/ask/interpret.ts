@@ -1,5 +1,17 @@
 import { canonicalFilters } from '../canonical.ts';
-import { addMonths, type Compare, type DateRange, type Day, fromDay, isIsoDate, resolveRange, startOf, toDay } from '../dates.ts';
+import {
+  addMonths,
+  type Compare,
+  type DateRange,
+  type Day,
+  type DayRange,
+  fromDay,
+  isIsoDate,
+  resolveRange,
+  startOf,
+  toDay,
+  weekdayOf,
+} from '../dates.ts';
 import { DIMENSION_IDS, type DimensionId, dimension, type Grain, MEASURE_IDS, type MeasureId, measure } from '../model.ts';
 import type { QuerySpec } from '../spec.ts';
 import { closestMember, MEMBER_NAMES, type Member, memberNamed, normalize, toFilters } from './vocabulary.ts';
@@ -11,6 +23,8 @@ export type Answer = {
   notes: string[];
   source: 'rules' | 'model';
 };
+
+export const REFUSAL = 'I can only answer questions about sales, units, orders, margin, returns and baskets.';
 
 const MONTH_NAMES = [
   'january',
@@ -32,13 +46,17 @@ const NUMBERS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, si
 const NUMBER = `(\\d{1,3}|${Object.keys(NUMBERS).join('|')})`;
 const toNumber = (text: string) => NUMBERS[text] ?? Number(text);
 
+/** These look like a misspelled "produce", but they are ordinary words. */
+const NOT_NAMES = new Set(['product', 'products']);
+
 const STOPWORDS = new Set(
   (
     'a about across all am among an and any are as at be been between biggest break breakdown bring by can chart compare compared could did display do does ' +
     'down during each every figures find for from gave get give had has have highest how i in is it largest least less list lowest made make many me more most much my need number ' +
     'numbers of on only or our over overall own please plot sell selling show since so sold split table tell than that the their them then there these they this through to total totals trend up us ' +
     'versus view vs want was we were what when where which who why will with worst best better would you your performance perform performed performing data graph past last look like per ' +
-    'did do doing happen happened go going gone year years month months week weeks day days quarter quarters time date period value amount average rate top bottom'
+    'did do doing happen happened go going gone year years month months week weeks day days quarter quarters time date period value amount average rate top bottom ' +
+    'money earn earned earning sells side rank ranked ranking grow grew growth'
   ).split(' '),
 );
 
@@ -55,13 +73,52 @@ class Reader {
   }
 }
 
-function monthRange(name: string, year: number | undefined, today: Day): DateRange {
-  const month = MONTH_NAMES.findIndex((m) => m.startsWith(name.slice(0, 3)));
-  const thisYear = Number(fromDay(today).slice(0, 4));
-  const from = (y: number) => toDay(`${y}-${String(month + 1).padStart(2, '0')}-01`);
-  const start = from(year ?? (from(thisYear) > today ? thisYear - 1 : thisYear));
-  return { from: fromDay(start), to: fromDay(Math.min(addMonths(start, 1) - 1, Math.max(today, start))) };
+type YearlyPeriod = (year: number) => DayRange;
+
+/** Finds the year of a period that comes back: the latest one that has begun, or after "last" the latest one that is over. */
+function latest(periodIn: YearlyPeriod, asked: number | undefined, isLast: boolean, today: Day): { from: string; to: string } {
+  let year = asked ?? Number(fromDay(today).slice(0, 4));
+  while (asked === undefined && (isLast ? periodIn(year)[1] >= today : periodIn(year)[0] > today)) year--;
+  const [from, to] = periodIn(year);
+  return { from: fromDay(from), to: fromDay(Math.min(to, Math.max(today, from))) };
 }
+
+const wholeMonths =
+  (month: number, count: number): YearlyPeriod =>
+  (year) => {
+    const start = toDay(`${year}-${String(month).padStart(2, '0')}-01`);
+    return [start, addMonths(start, count) - 1];
+  };
+
+const monthRange = (name: string, year: number | undefined, today: Day, isLast = false) =>
+  latest(wholeMonths(MONTH_NAMES.findIndex((month) => month.startsWith(name.slice(0, 3))) + 1, 1), year, isLast, today);
+
+/** The fourth Thursday of November. */
+function thanksgiving(year: number): Day {
+  const first = toDay(`${year}-11-01`);
+  return first + ((10 - weekdayOf(first)) % 7) + 21;
+}
+
+const NAMED_PERIODS: Record<string, YearlyPeriod> = {
+  spring: wholeMonths(3, 3),
+  summer: wholeMonths(6, 3),
+  autumn: wholeMonths(9, 3),
+  fall: wholeMonths(9, 3),
+  winter: wholeMonths(12, 3),
+  thanksgiving: (year) => [thanksgiving(year), thanksgiving(year)],
+  'black friday weekend': (year) => [thanksgiving(year) + 1, thanksgiving(year) + 4],
+  'black friday': (year) => [thanksgiving(year) + 1, thanksgiving(year) + 1],
+  'cyber monday': (year) => [thanksgiving(year) + 4, thanksgiving(year) + 4],
+  christmas: (year) => [toDay(`${year}-12-01`), toDay(`${year}-12-25`)],
+};
+/** "Fall" is also a verb, so it needs a word like "in" before it or a year after it. */
+const PERIOD_NAMES = Object.keys(NAMED_PERIODS)
+  .filter((name) => name !== 'fall')
+  .join('|');
+const NAMED_PERIOD = new RegExp(
+  ` (?:(?:in|on|during|over|for|at) )?(?:the )?(?:(last|previous) )?(${PERIOD_NAMES})(?: (?:of )?(20\\d{2}))? `,
+);
+const FALL = / (?:(?:in|during|over|for)(?: the)?(?: (last|previous))?|(last)) (fall)(?: (?:of )?(20\d{2}))? | (fall) (?:of )?(20\d{2}) /;
 
 function takeCompare(q: Reader): Compare | undefined {
   if (q.take(/ (year over year|year on year|yoy|y\/y) /)) return 'previous_year';
@@ -74,7 +131,7 @@ function takeCompare(q: Reader): Compare | undefined {
   if (
     q.take(
       new RegExp(
-        ` ${lead} (?:the )?(?:last|previous|prior|preceding|period|month|quarter|week) ?(?:period|month|quarter|week|days)?(?: before)? `,
+        ` ${lead} (?:the )?(?:(?:last|previous|prior|preceding)(?: (?:(?:${NUMBER} )?days|period|month|quarter|week))?|period|month|quarter|week)(?: before)? `,
       ),
     )
   )
@@ -120,8 +177,22 @@ function takeRange(q: Reader, today: Day, notes: string[]): DateRange | undefine
     if (!quarter[3] && start > today) start = addMonths(start, -12);
     return { from: fromDay(start), to: fromDay(Math.min(addMonths(start, 3) - 1, Math.max(today, start))) };
   }
-  const month = q.take(new RegExp(` (?:in |during |for )?${MONTH}(?: (?:of )?(20\\d{2}))? `));
-  if (month) return monthRange(month[1] as string, month[2] ? Number(month[2]) : undefined, today);
+  const month = q.take(new RegExp(` (?:in |during |for )?(?:(last|previous) )?${MONTH}(?: (?:of )?(20\\d{2}))? `));
+  if (month) return monthRange(month[2] as string, month[3] ? Number(month[3]) : undefined, today, month[1] !== undefined);
+
+  const period = q.take(NAMED_PERIOD);
+  if (period)
+    return latest(
+      NAMED_PERIODS[period[2] as string] as YearlyPeriod,
+      period[3] ? Number(period[3]) : undefined,
+      period[1] !== undefined,
+      today,
+    );
+  const fall = q.take(FALL);
+  if (fall) {
+    const year = fall[4] ?? fall[6];
+    return latest(NAMED_PERIODS.fall as YearlyPeriod, year ? Number(year) : undefined, (fall[1] ?? fall[2]) !== undefined, today);
+  }
 
   const count = q.take(
     new RegExp(` (?:in |over |for |during )?(?:the )?(?:last|past|previous|recent) ${NUMBER} (day|week|month|quarter|year)s? `),
@@ -158,10 +229,10 @@ function takeRange(q: Reader, today: Day, notes: string[]): DateRange | undefine
 }
 
 const GRAIN_WORDS: Record<Grain, RegExp> = {
-  day: / (daily|day by day|(?:by|per|each|every) day)(?! of) /,
-  week: / (weekly|week by week|(?:by|per|each|every) week) /,
-  month: / (monthly|month by month|(?:by|per|each|every) month) /,
-  quarter: / (quarterly|quarter by quarter|(?:by|per|each|every) quarter) /,
+  day: / (daily|day by day|(?:by|per|each|every|which|what|best|worst) day)(?! of) /,
+  week: / (weekly|week by week|(?:by|per|each|every|which|what|best|worst) week) /,
+  month: / (monthly|month by month|(?:by|per|each|every|which|what|best|worst) month) /,
+  quarter: / (quarterly|quarter by quarter|(?:by|per|each|every|which|what|best|worst) quarter) /,
 };
 
 /** Picks a grain that gives a readable number of points. */
@@ -170,11 +241,14 @@ export function grainFor(from: Day, to: Day): Grain {
   return days <= 31 ? 'day' : days <= 184 ? 'week' : 'month';
 }
 
+const TREND =
+  / (chang(?:e|ed|ing)|grow(?:n|th|ing)?|grew|drop(?:s|ped|ping)?|fell|fall(?:s|en|ing)?|declin(?:e|ed|ing)|(?:in|de)creas(?:e|ed|ing)|ris(?:e|en|ing)|rose|happen(?:s|ed|ing)?) /;
+
 function takeGrain(q: Reader, isComparison: boolean): Grain | 'auto' | undefined {
   for (const [grain, pattern] of Object.entries(GRAIN_WORDS) as [Grain, RegExp][]) if (q.take(pattern)) return grain;
   if (q.take(/ (over time|trends?|trending|evolution|evolved?|history|timeline|changed? over|develop(?:ed|ment)?) /)) return 'auto';
   // "Did sales change" asks for a trend, but "change from last year" asks for a comparison.
-  if (!isComparison && q.take(/ (chang(?:e|ed|ing)|grow(?:n|th|ing)?|grew) /)) return 'auto';
+  if (!isComparison && q.take(TREND)) return 'auto';
   return undefined;
 }
 
@@ -217,7 +291,7 @@ const DIMENSION_WORDS = DIMENSION_IDS.flatMap((id) =>
 ).sort((a, b) => b.length - a.length);
 
 const SPLIT =
-  '(?:by|per|each|every|across|for each|for every|split by|broken down by|grouped by|which|what|and|between|compare|among|of the|in each)(?: the| our| all| different)*';
+  '(?:by|per|each|every|across|for each|for every|split by|broken down by|grouped by|rank|which|what|and|between|compare|among|of the|in each)(?: the| our| all| different)*';
 
 function takeDimensions(q: Reader, isRanked: boolean): DimensionId[] {
   const found: { id: DimensionId; at: number }[] = [];
@@ -278,7 +352,7 @@ function takeNames(q: Reader, notes: string[]): Names {
   q.text = scan(false, q.text);
 
   // What is still unknown may be a misspelled value.
-  const words = q.text.split(/[ |]+/).filter((word) => word && !STOPWORDS.has(word));
+  const words = q.text.split(/[ |]+/).filter((word) => word && !STOPWORDS.has(word) && !NOT_NAMES.has(word));
   for (let i = 0; i < words.length; i++) {
     for (const size of [2, 1]) {
       const phrase = words.slice(i, i + size).join(' ');
@@ -298,7 +372,11 @@ function takeNames(q: Reader, notes: string[]): Names {
 /** Finds everything in a question that the rules know. A language model gets the names and dates from here as well. */
 export function readParts(question: string, today: Day) {
   const notes: string[] = [];
-  const q = new Reader(normalize(question));
+  const words = normalize(question)
+    .replace(/\bbusiest (day|week|month|quarter)\b(?! of)/, 'which $1 most orders')
+    .replace(/\bbusiest\b/, 'most orders')
+    .replace(/\bquietest\b/, 'fewest orders');
+  const q = new Reader(words);
   const compare = takeCompare(q);
   const range = takeRange(q, today, notes);
   const grain = takeGrain(q, compare !== undefined);
@@ -307,24 +385,43 @@ export function readParts(question: string, today: Day) {
   const isInStore = Boolean(q.take(/ in[- ]store /));
   const dimensions = takeDimensions(q, ranking.order !== undefined).slice(0, 2);
   const measures = takeMeasures(q);
+  // "Compare Texas and Ohio" asks for two numbers and not for their sum.
+  const isSideBySide = / (compar(?:e|ed|ing)|versus|vs|against|side by side) /.test(q.text);
   const names = takeNames(q, notes);
   if (isInStore) names.kept.set('channel', new Set([...(names.kept.get('channel') ?? []), 'In store']));
+  const several = [...names.kept].find(([, values]) => values.size > 1)?.[0];
+  if (isSideBySide && several && dimensions.length === 0) dimensions.push(several);
+  // "Garden products" is a department. "Top products" asks for something that the data doesn't have.
+  if (dimensions.length < 2 && !dimensions.includes('department') && !names.kept.has('department') && q.take(/ products? /)) {
+    dimensions.push('department');
+    notes.push('There is no data for single products, so this shows departments.');
+  }
   return { compare, range, grain, ranking, dimensions, measures, names, rest: q.text, notes };
 }
 
 /** Picks a grain for a trend that has no named period. */
 export const grainOver = (range: DateRange, today: Day): Grain => grainFor(...resolveRange(range, startOf('day', today - 729), today));
 
-/** Reads a question with rules alone. It is instant, works offline and is the fallback when no language model is available. */
-export function interpret(question: string, today: Day): Answer {
+/** `isCertain` tells that every word was understood, so nobody has to read the question again. */
+export type Reading = { answer: Answer; isCertain: boolean };
+
+/** Reads a question with rules alone. It takes less than a millisecond and works without a connection. */
+export function readWithRules(question: string, today: Day): Reading {
   const { compare, range: askedRange, grain: askedGrain, ranking, dimensions, measures, names, rest, notes } = readParts(question, today);
   const filters = toFilters(names.kept, names.removed);
   const ignored = rest.split(/[ |]+/).filter((word) => word.length > 2 && !STOPWORDS.has(word) && !/^\d+$/.test(word));
-  // "How much did we sell last month?" names no measure, but can only mean one.
-  if (measures.length === 0 && ignored.length === 0 && / (sell|sells|sold) /.test(rest)) measures.push('sales');
+  // "How much did we make last month?" names no measure, but can only mean one.
+  const isAboutMoney = / (sell|sells|sold|money|earn|earned) | how much .*(make|made) /.test(rest);
+  if (measures.length === 0 && ignored.length === 0 && isAboutMoney) measures.push('sales');
   // "Book a flight to Dallas" names a store, but a value next to unknown words is not a question about sales.
   if (measures.length === 0 && dimensions.length === 0 && (filters.length === 0 || ignored.length > 0)) {
-    return { spec: null, notes: ['I can only answer questions about sales, units, orders, margin, returns and baskets.'], source: 'rules' };
+    return { answer: { spec: null, notes: [REFUSAL], source: 'rules' }, isCertain: false };
+  }
+  if (/ (forecasts?|predict(?:ed|ions?)?|future|tomorrow|next (?:day|week|month|quarter|year)) /.test(rest)) {
+    return {
+      answer: { spec: null, notes: ['The data only has the past. It says nothing about the future.'], source: 'rules' },
+      isCertain: true,
+    };
   }
   if (ignored.length > 0) notes.push(`Ignored: ${ignored.join(', ')}.`);
   if (measures.length === 0) notes.push('No measure was named, so this shows net sales.');
@@ -334,7 +431,7 @@ export function interpret(question: string, today: Day): Answer {
   const grain = askedGrain === 'auto' ? grainOver(range, today) : askedGrain;
   const chosen = (measures.length > 0 ? measures : (['sales'] as MeasureId[])).slice(0, 4);
   const direction = ranking.order && directionOf(ranking.order, chosen[0] as MeasureId);
-  return {
+  const answer: Answer = {
     spec: {
       measures: chosen,
       dimensions,
@@ -348,4 +445,7 @@ export function interpret(question: string, today: Day): Answer {
     notes,
     source: 'rules',
   };
+  return { answer, isCertain: ignored.length === 0 };
 }
+
+export const interpret = (question: string, today: Day): Answer => readWithRules(question, today).answer;

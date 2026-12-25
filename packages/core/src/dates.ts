@@ -127,6 +127,8 @@ const CALENDAR_MONTHS: Partial<Record<RangePreset, number>> = {
 
 /** Calendar ranges are compared with the calendar unit before them; any other range with the same number of days before it. */
 export function previousRange(range: DateRange, [from, to]: DayRange, compare: Compare): DayRange {
+  // A few days are compared with the same weekdays 52 weeks earlier, so Black Friday meets the Black Friday before it.
+  if (compare === 'previous_year' && to - from < 6) return [from - 364, to - 364];
   const months = compare === 'previous_year' ? 12 : typeof range === 'string' ? CALENDAR_MONTHS[range] : undefined;
   if (months === undefined) return [from - (to - from + 1), from - 1];
   const start = addMonths(from, -months);

@@ -331,6 +331,14 @@ describe('dates', () => {
     ]);
   });
 
+  it('compares Black Friday with Black Friday, and not with the same date', () => {
+    const friday = { from: '2026-11-27', to: '2026-11-27' };
+    expect(previousRange(friday, [toDay(friday.from), toDay(friday.to)], 'previous_year').map(fromDay)).toEqual([
+      '2025-11-28',
+      '2025-11-28',
+    ]);
+  });
+
   it('never returns a range that ends before it starts', () => {
     fc.assert(
       fc.property(fc.constantFrom(...RANGE_PRESETS), fc.integer({ min: toDay('2025-06-01'), max: toDay('2030-12-31') }), (preset, day) => {

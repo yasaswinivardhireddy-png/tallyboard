@@ -48,6 +48,14 @@ for (const colorScheme of ['light', 'dark'] as const) {
   }
 }
 
+test('the colours stay readable when the theme changes while a page is open', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+  await open(page, '/', 'Trading overview');
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await expect(page.locator('html')).toHaveClass('dark');
+  await expectNoViolations(page);
+});
+
 test('open menus and dialogs have no accessibility violations', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await open(page, '/dashboards/overview', 'Trading overview');
